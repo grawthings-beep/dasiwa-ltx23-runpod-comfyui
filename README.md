@@ -16,7 +16,7 @@
 
 最終出力はLatentSyncの標準に合わせた **25fps**。声の速度・内容を変更せずAACへ符号化し、尺は最大40ms未満の末尾無音追加で丸めます。音声を切る・映像を往復させる・最初の画像を差し込む処理はありません。**会話用でありシームレスループではありません**。口パク後にRIFEやフレーム削除を追加しないでください。従来の01〜03は変更しません。
 
-追加重みは **5,504,392,562 bytes（約5.50 GB）**。LTXの約45GBは不要。通常WAN版のダウンロードは増えません。新規PodではWAN/全LoRA/余裕分と合わせて約60GBの**実空き容量**が必要です。出力・一時ファイルも見込み、実際に`/workspace`へマウントされたPodローカル100GBを目安にしてください。設定画面のサイズではなく`df -h /workspace`の空きを確認。Network Volume不要。RAM64GB以上を目安、GPU実ピーク・処理秒数は未計測です。口パク工程分だけ生成時間は増えます。
+口パクの追加重みは **5,504,392,562 bytes（約5.50 GB）**。LTXの約45GBは不要。通常WAN版はこの口パク用重みを取得しません。新規PodではWAN/全LoRA/余裕分と合わせて約65.1GBの**実空き容量**が必要です。出力・一時ファイルも見込み、実際に`/workspace`へマウントされたPodローカル100GBを目安にしてください。設定画面のサイズではなく`df -h /workspace`の空きを確認。Network Volume不要。RAM64GB以上を目安、GPU実ピーク・処理秒数は未計測です。口パク工程分だけ生成時間は増えます。
 
 通常ComfyUIのTorch/CUDAを変更せず、専用venvへ依存を分離します。起動時pip/git/コンパイルなし。重みはrevision・サイズ・SHA256固定、既存の並列ダウンローダーで取得し、イメージには含めません。
 
@@ -65,7 +65,7 @@ RunPod音声版:
 
 [NVIDIAの対応表](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)ではCUDA13.xの最低ドライバー系列は580です。PodのGPU名だけでなくホストドライバーを確認してください。CUDAの実演算preflightは重み取得前に実行します。古いホストでCUDA12.8へ無理にフォールバックしたり、コンテナ内でホストドライバーを交換したりしません。
 
-**追加重みは44,976,750,982 bytes（44.98 GB）**、WAN基本分と合計81.05 GB、全WAN LoRAを含めると約88.98 GB（検出器・出力・空き領域は別）。毎回取得する運用では、この転送時間が追加されます。音声対応版だけに含め、通常WAN版は追加DLゼロ。既存のXet並列・aria2再開・SHA検証を再利用し、モデル重みはイメージへ入れません。音声モデルを利用するHFアカウントで[作者の利用条件](https://huggingface.co/darksidewalker/DaSiWa-LTX2.3)への同意が必要です。Civitaiトークンだけではこの追加モデルは取得できません。
+**追加重みは44,976,750,982 bytes（44.98 GB）**、WAN基本分と合計81.05 GB、全WAN LoRAを含めると約94.50 GB（検出器・出力・空き領域は別）。毎回取得する運用では、この転送時間が追加されます。音声対応版だけに含め、通常WAN版は追加DLゼロ。既存のXet並列・aria2再開・SHA検証を再利用し、モデル重みはイメージへ入れません。音声モデルを利用するHFアカウントで[作者の利用条件](https://huggingface.co/darksidewalker/DaSiWa-LTX2.3)への同意が必要です。Civitaiトークンだけではこの追加モデルは取得できません。
 
 検証範囲: CPUでnative Comfy AV concat/splitとmask受け渡し、workflowスキーマ、実MP4の音声合成、映像パケット/SHA・PTS/DTS・fps・尺の維持、キャンセル時の片付けを検査。**チェックポイントを使った実GPU音声生成・音質/同期・速度・VRAMは未検証**。小さなCPUテストを実モデル推論成功と混同しません。
 
@@ -116,7 +116,7 @@ seedは比較しやすいよう固定。変化を出すときはHIGH側の`noise
 
 モデルには高速化蒸留が内蔵されています。**この標準構成ではLightX2V・Lightningなどの高速化LoRAをさらに重ねません。** 追加の概念LoRAは下記の任意スロットから選択できます。LTX LoRAはWANと互換性がありません。
 
-### 前WANの追加LoRA（2026-09-17）
+### 追加LoRA
 
 3本のworkflowに **HIGH LoRA / LOW LoRA 各3枠**を追加。既存の3本を更新し、似た派生workflowは増やしません。旧ブラウザータブには古いグラフが残ることがあるため、更新後は `DaSiWa-WAN` 一覧から開き直してください。
 
@@ -124,20 +124,20 @@ seedは比較しやすいよう固定。変化を出すときはHIGH側の`noise
 - **初期状態は全枠OFF / None**。OFFまたは強度0ではファイルを読み込まず、モデルのclone/patchもしません。4 steps / CFG 1 / Shift 5 / RIFE / SPAN / モザイクの設定は維持。
 - 選択肢は配置済みかつ該当High/Low側の既知ファイルだけ。windはLow限定。取り違え・同一ファイルの二重選択・ONなのにNone・モデルキー一致ゼロ・通常LoRAの形状不一致はエラーで停止します。
 - 強度1.0はUIの中立な初期値で、作者推奨値や最適値ではありません。以前の強度を引き継がず、一組ずつOFFと比較してください。
-- iroiroのLow側5本は **WAN 2.1 I2V 720p 14B用を転用する試験枠**。ログにexperimentalと表示します。DaSiWaでの生成品質・ループ適性・全21本の実GPU互換性は未検証です。
+- iroiroのLow側5本は **WAN 2.1 I2V 720p 14B用を転用する試験枠**。ログにexperimentalと表示します。DaSiWaでの生成品質・ループ適性・配布LoRAの実GPU互換性は未検証です。
 - ComfyUI標準の可逆モデルパッチとして適用し、UMT5には適用しません。永久merge・追加の生LoRAキャッシュなし。ON時にはパッチ用RAM/VRAMと読み込み時間が増え得ます。
 
 | `LORA_PROFILE` | ダウンロード対象 | 追加サイズ |
 |---|---|---:|
-| `all`（既定） | 前WAN loop-allの21本：基本5本＋追加3組＋iroiro High/Low 5組 | 7.93 GB |
+| `all`（既定） | 39本：従来の21本＋Hugging Faceから新規9組（JOIは取得先のみ変更） | 13.45 GB |
 | `core` | NSFW-22 High/Low、SmoothXXXAnimation High/Low、wind Lowの5本 | 2.15 GB |
 | `none` | 追加LoRAなし。選択欄は残り、OFFで実行可能 | 0 |
 
-取得設定とON/OFFは独立です。環境変数なしでも`all`を取得。起動時の取得量を減らすなら `LORA_PROFILE=core` または `none`。保存済みファイルはprofile変更で削除せず、該当側の選択肢に残します。追加サイズはallが7,932,101,336 bytes、coreが2,147,456,040 bytes。allは本体/後処理と合わせ **44.00 GB**、モザイク検出器は別途約19 MB。80 GB PodローカルVolumeの目安は変更なしですが、出力や古いモデルを溜める場合は空き容量に注意してください。
+取得設定とON/OFFは独立です。環境変数なしでも`all`を取得。起動時の取得量を減らすなら `LORA_PROFILE=core` または `none`。保存済みファイルはprofile変更で削除せず、該当側の選択肢に残します。追加サイズはallが13,454,726,400 bytes、coreが2,147,456,040 bytes。allは本体/後処理と合わせ **49.53 GB**、モザイク検出器は別途約19 MB。80 GB PodローカルVolumeの目安は変更なしですが、出力や古いモデルを溜める場合は空き容量に注意してください。
 
-取得先・サイズ・SHA256は`config/loras.json`で前WANと同一ファイルを指定。HFはXet優先、失敗時aria2。Civitai配布4本はmodelVersion/fileIdを指定してaria2。既存の`DOWNLOAD_WORKERS`を共有し、別ダウンローダーを多重起動しません。重みはGit/GHCRに含めず、起動時pip/git/追加ノードパック導入なし。
+取得先・サイズ・SHA256は`config/loras.json`で指定。[uwgm/wanの固定リビジョン](https://huggingface.co/uwgm/wan/tree/7cf05ac615d5f3e290d2901c4364926e103871d0)の20本をHigh/Lowに振り分けています。JOIの2本は旧Civitai配布と同じSHA256なので、名前とIDを維持し、検証済みファイルが残っていれば再取得しません。HFはXet優先、失敗時aria2。Civitai専用の残り2本はmodelVersion/fileIdを指定してaria2。既存の`DOWNLOAD_WORKERS`を共有し、重みはGit/GHCRに含めません。
 
-`HF_TOKEN`には `uwgm/nikke-civitai-backup` の読取権限、`CIVITAI_API_TOKEN`には追加LoRAの取得権限も必要です。非公開バックアップ6本はビルド環境からrevisionを取得できないため、起動時に`main`のHEADから**サイズ/SHA256一致を確認してcommitを固定**し転送します。同名ファイルの差し替えは停止し、無断で別重みに更新しません。他のHFはrevisionも固定済み。`MODEL_SOURCE=hf`と`LORA_PROFILE=all`はCivitai専用4本を取得できず停止するため、通常は `MODEL_SOURCE=auto` を使用してください。
+`HF_TOKEN`には `uwgm/nikke-civitai-backup` の読取権限、`CIVITAI_API_TOKEN`には追加LoRAの取得権限も必要です。非公開バックアップは起動時に`main`のHEADから**サイズ/SHA256一致を確認してcommitを固定**し転送します。同名ファイルの差し替えは停止し、無断で別重みに更新しません。他のHFはrevisionも固定済み。`MODEL_SOURCE=hf`と`LORA_PROFILE=all`はCivitai専用2本を取得できず停止するため、通常は `MODEL_SOURCE=auto` を使用してください。
 
 全対象のアクセス・容量確認後に転送し、取得後はSHA256とsafetensorsヘッダー検証後に正式配置。`DOWNLOAD_MODELS=0`も選択profile全ファイルを検証します。未取得ファイルを成功扱いで隠しません。認証エラー時は権限を直すか、必要範囲にprofileを絞ってください。
 
@@ -233,7 +233,7 @@ Docker buildは実aria2によるHTTP取得・配置の回帰試験に加えて�
 
 ## 根拠・来歴
 
-LoRA追加のDocker試験は合成LoRAと小さなCPUモデルを使い、実ComfyUI/V3ノードでclone→2段パッチ→forward→解除、OFF時の入力維持、不正形状の停止を検証します。実配布LoRA21本やWAN 14BのGPU生成品質を検証したという意味ではありません。
+LoRA追加のDocker試験は合成LoRAと小さなCPUモデルを使い、実ComfyUI/V3ノードでclone→2段パッチ→forward→解除、OFF時の入力維持、不正形状の停止を検証します。実配布LoRAやWAN 14BのGPU生成品質を検証したという意味ではありません。
 
 - [指定SeaArtアーカイブ](https://civarchive.com/seaart/models/8a74c3d7c313ee87c8476ee1b858bf39/versions/7dadb3c56a80037da8eaeb7f2cd0042b)
 - [作者公式モデル・推奨sampler・利用条件](https://huggingface.co/darksidewalker/DaSiWa-WAN2.2-I2V)

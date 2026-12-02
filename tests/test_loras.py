@@ -20,7 +20,7 @@ spec.loader.exec_module(stack)
 
 class CatalogueTests(unittest.TestCase):
     def test_profiles_and_exact_sizes(self):
-        for profile, count, size in (("none", 0, 0), ("core", 5, 2147456040), ("all", 21, 7932101336)):
+        for profile, count, size in (("none", 0, 0), ("core", 5, 2147456040), ("all", 39, 13454726400)):
             data = models.selected_manifest(ROOT / "config/models.json", ROOT / "config/loras.json", profile)
             self.assertEqual(len(data["assets"]), 6 + count)
             self.assertEqual(sum(a["size"] for a in data["assets"]), 36072811553 + size)
@@ -33,9 +33,9 @@ class CatalogueTests(unittest.TestCase):
 
     def test_catalogue_sides_and_accelerators_absent(self):
         records = stack.catalogue()
-        self.assertEqual(len(records), 21)
-        self.assertEqual(sum(a["stage"] == "high" for a in records.values()), 10)
-        self.assertEqual(sum(a["stage"] == "low" for a in records.values()), 11)
+        self.assertEqual(len(records), 39)
+        self.assertEqual(sum(a["stage"] == "high" for a in records.values()), 19)
+        self.assertEqual(sum(a["stage"] == "low" for a in records.values()), 20)
         self.assertEqual(records["wind.safetensors"]["stage"], "low")
         self.assertEqual(sum(a["trained_base"].startswith("wan2.1") for a in records.values()), 5)
         self.assertFalse(any("lightning" in n.lower() or "lightx" in n.lower() for n in records))
@@ -44,7 +44,35 @@ class CatalogueTests(unittest.TestCase):
 
     def test_exact_civitai_file_ids(self):
         assets = [a for a in stack.catalogue().values() if "civitai_file" in a]
-        self.assertEqual({a["civitai_file"] for a in assets}, {2099355, 2099364, 2405261, 2405303})
+        self.assertEqual({a["civitai_file"] for a in assets}, {2405261, 2405303})
+
+    def test_wan_hf_catalogue_and_joi_migration(self):
+        records = stack.catalogue()
+        mirror = {name: a for name, a in records.items() if a.get("repo") == "uwgm/wan"}
+        self.assertEqual(len(mirror), 20)
+        self.assertEqual(sum(a["size"] for a in mirror.values()), 6749658568)
+        self.assertEqual({a["revision"] for a in mirror.values()}, {"7cf05ac615d5f3e290d2901c4364926e103871d0"})
+        for stage in ("high", "low"):
+            expected = {
+                f"Airb-{stage}-{'80' if stage == 'high' else '70'}.safetensors",
+                f"Foot-{stage}.safetensors", f"LipL-{stage}-60.safetensors",
+                f"I2V_joi_trend_{stage}.safetensors",
+                f"POVkissing_WAN22_I2V_{stage}_noise.safetensors",
+                f"Twerking_I2V_{stage}_noise.safetensors", f"X-ray_cum_{stage}.safetensors",
+                f"ass_ripple_{stage.upper()}_V01.safetensors", f"mating-{stage.title()}.safetensors",
+                f"povsimulated_WAN22_I2V_{stage}_noise.safetensors",
+            }
+            self.assertEqual({n for n, a in mirror.items() if a["stage"] == stage}, expected)
+            self.assertEqual(set(stack.choices(stage, list(mirror))), expected | {"None"})
+        for stage, asset_id, sha in (
+            ("high", "lora-08", "e625ad701cc0af550c823b822fe6025348f4a9cf4d3106275f295eb779b5979b"),
+            ("low", "lora-09", "71a1e1992b1092feef51d083309c4dd72c8fcc25cf007d9d818b9b3ce62c363c"),
+        ):
+            asset = mirror[f"I2V_joi_trend_{stage}.safetensors"]
+            self.assertEqual((asset["id"], asset["sha256"], asset["size"]), (asset_id, sha, 613516752))
+        for name, asset in mirror.items():
+            self.assertEqual((asset["file"], asset["profile"]), (name, "extra"))
+            self.assertNotIn("civitai_version", asset)
 
     def test_unpinned_main_only_permitted_for_lora(self):
         asset = models.load_manifest(ROOT / "config/models.json")[0]

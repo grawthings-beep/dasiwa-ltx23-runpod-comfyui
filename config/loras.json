@@ -93,8 +93,9 @@
       "stage": "high",
       "profile": "extra",
       "trained_base": "wan2.2-i2v-a14b",
-      "civitai_version": 2206435,
-      "civitai_file": 2099355
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "I2V_joi_trend_high.safetensors"
     },
     {
       "id": "lora-09",
@@ -104,8 +105,9 @@
       "stage": "low",
       "profile": "extra",
       "trained_base": "wan2.2-i2v-a14b",
-      "civitai_version": 2206446,
-      "civitai_file": 2099364
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "I2V_joi_trend_low.safetensors"
     },
     {
       "id": "lora-10",
@@ -248,6 +250,222 @@
       "repo": "nashikone/iroiroLoRA",
       "revision": "bb185a26e882aefc5e7473bbef9340ad3ab1b1da",
       "file": "Wan2.1_i2v_720p_14B_fp16/W/washizukami_wanvideo_i2v.safetensors"
+    },
+    {
+      "id": "lora-22",
+      "path": "loras/Airb-high-80.safetensors",
+      "size": 306807976,
+      "sha256": "38a40b1f87f2ebe07e85ad9228438eca177a49c5f53e6a8e05c8a88833108b84",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "Airb-high-80.safetensors"
+    },
+    {
+      "id": "lora-23",
+      "path": "loras/Airb-low-70.safetensors",
+      "size": 306807976,
+      "sha256": "6077e20aa161c9a8619a9aadbf63b5e7d4a737c8683048d7f6653c35a71c0c0e",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "Airb-low-70.safetensors"
+    },
+    {
+      "id": "lora-24",
+      "path": "loras/Foot-high.safetensors",
+      "size": 306847520,
+      "sha256": "653a5f664d3dd481043aef4d436aad6fd2b85f7945831d81975f5f52b72d5d09",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "Foot-high.safetensors"
+    },
+    {
+      "id": "lora-25",
+      "path": "loras/Foot-low.safetensors",
+      "size": 306847512,
+      "sha256": "ffa4f08b5cd2a972a1917e87856a4352867df0c53f435a99f8dadfb32530a608",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "Foot-low.safetensors"
+    },
+    {
+      "id": "lora-26",
+      "path": "loras/LipL-high-60.safetensors",
+      "size": 306807976,
+      "sha256": "95010d3a29baa47ef09a923bcb3ee7e3552b7bfd63af2f6db1b5c2453b355199",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "LipL-high-60.safetensors"
+    },
+    {
+      "id": "lora-27",
+      "path": "loras/LipL-low-60.safetensors",
+      "size": 306807976,
+      "sha256": "77bd43b9fa64a113c2adb593d833e9c5ed1730b2310e5556a295f5545ff0a13a",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "LipL-low-60.safetensors"
+    },
+    {
+      "id": "lora-28",
+      "path": "loras/POVkissing_WAN22_I2V_high_noise.safetensors",
+      "size": 306808384,
+      "sha256": "4334e63a1cc7cde5f7658551b3cd75be2c5d153bd334656a5b34f9f85b232de6",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "POVkissing_WAN22_I2V_high_noise.safetensors"
+    },
+    {
+      "id": "lora-29",
+      "path": "loras/POVkissing_WAN22_I2V_low_noise.safetensors",
+      "size": 306808384,
+      "sha256": "98cdd32158f18b411975aa4fe8a58e326e1c57b8b8b87a0a7194d3a1c9af1f62",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "POVkissing_WAN22_I2V_low_noise.safetensors"
+    },
+    {
+      "id": "lora-30",
+      "path": "loras/Twerking_I2V_high_noise.safetensors",
+      "size": 306808368,
+      "sha256": "a6531ac2e7ead06e83213905604434ae18ec30557f68e2eb8238352070d05665",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "Twerking_I2V_high_noise.safetensors"
+    },
+    {
+      "id": "lora-31",
+      "path": "loras/Twerking_I2V_low_noise.safetensors",
+      "size": 306808368,
+      "sha256": "b8d4a26dcfaafc2f8441f7620b5f55d787af4fe11ea9298bf72e79607260c744",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "Twerking_I2V_low_noise.safetensors"
+    },
+    {
+      "id": "lora-32",
+      "path": "loras/X-ray_cum_high.safetensors",
+      "size": 306807976,
+      "sha256": "6985a9c0ee24a9e1b5a0b9c047575a22a6f69f465f2c2c1ff0611b1beb461d56",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "X-ray_cum_high.safetensors"
+    },
+    {
+      "id": "lora-33",
+      "path": "loras/X-ray_cum_low.safetensors",
+      "size": 306807976,
+      "sha256": "453ede65c9a083cb8224f95c66fbf830f2833abff2190734f57bd81fdcc362ca",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "X-ray_cum_low.safetensors"
+    },
+    {
+      "id": "lora-34",
+      "path": "loras/ass_ripple_HIGH_V01.safetensors",
+      "size": 306807976,
+      "sha256": "6145d7ad3657fbf408f8a83101859c5bba10088737faa4a4dacbdd0c145c693f",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "ass_ripple_HIGH_V01.safetensors"
+    },
+    {
+      "id": "lora-35",
+      "path": "loras/ass_ripple_LOW_V01.safetensors",
+      "size": 306807976,
+      "sha256": "db8a3a66f939a5a79caf491eb69070bf5db606b467e230de5661bee2a94bc043",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "ass_ripple_LOW_V01.safetensors"
+    },
+    {
+      "id": "lora-36",
+      "path": "loras/mating-High.safetensors",
+      "size": 306807976,
+      "sha256": "31a7043252407e36e6fdfc409159effec839efd3c3f93caadf0733db1827baac",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "mating-High.safetensors"
+    },
+    {
+      "id": "lora-37",
+      "path": "loras/mating-Low.safetensors",
+      "size": 306807976,
+      "sha256": "c076fc7a1e61d7f1aaa7b426c2f95bdec54833f3eb746c16df561bfb97dd39a0",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "mating-Low.safetensors"
+    },
+    {
+      "id": "lora-38",
+      "path": "loras/povsimulated_WAN22_I2V_high_noise.safetensors",
+      "size": 306808384,
+      "sha256": "e173db45571920c81121c53df6bc4a676cfa02ef1d6dfc84b4515006f164093e",
+      "stage": "high",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "povsimulated_WAN22_I2V_high_noise.safetensors"
+    },
+    {
+      "id": "lora-39",
+      "path": "loras/povsimulated_WAN22_I2V_low_noise.safetensors",
+      "size": 306808384,
+      "sha256": "1bc49985e14cb85b8c28ffbcc4ae96131ae874d0330cd09920b796690bd3ff5c",
+      "stage": "low",
+      "profile": "extra",
+      "trained_base": "wan2.2-i2v-a14b",
+      "repo": "uwgm/wan",
+      "revision": "7cf05ac615d5f3e290d2901c4364926e103871d0",
+      "file": "povsimulated_WAN22_I2V_low_noise.safetensors"
     }
   ]
 }
