@@ -147,4 +147,6 @@ class DaSiWaExtension(ComfyExtension):
 
 
 async def comfy_entrypoint():
+    from . import batch_routes
+    batch_routes.register()
     return DaSiWaExtension()

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from models import load_manifest, valid, safe_path
 from startup import BUNDLE, comfy_command, prepare, stop, audio_enabled, lipsync_enabled
@@ -24,6 +25,57 @@ def fetch_post_models(root):
         with urllib.request.urlopen(url, timeout=90) as source, path.open("wb") as target:
             shutil.copyfileobj(source, target)
         assert valid(path, asset), f"Postprocess weight validation failed: {asset['id']}"
+
+
+def verify_batch_route(root, port, api):
+    import io
+    import zipfile
+    from PIL import Image
+
+    endpoint = f"http://127.0.0.1:{port}/dasiwa/loop-batch"
+    with urllib.request.urlopen(endpoint, timeout=10) as page:
+        assert "Loop一括生成" in page.read().decode("utf-8")
+    assert api("/dasiwa/loop-batch/example")["version"] == 1
+    assert api("/dasiwa/loop-batch/loras") == {"high": [], "low": []}
+    assert api("/dasiwa/loop-batch/status")["batch"] is None
+
+    def upload(data, headers):
+        request = urllib.request.Request(endpoint + "/start", data=data, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            return error.code, json.load(error) if error.code != 403 else {}
+
+    assert upload(b"not a ZIP", {})[0] == 403
+    headers = {"X-DaSiWa-Batch": "1"}
+    assert upload(b"not a ZIP", headers)[0] == 400
+    image, bundle = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (64, 64), "blue").save(image, "PNG")
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("frame.png", image.getvalue())
+        archive.writestr("batch.json", json.dumps({"version": 1, "jobs": [
+            {"image": "frame.png", "prompt": "One"},
+            {"image": "frame.png", "prompt": "Two"},
+        ]}))
+    # Test the real batch upload -> image & graph validation -> queue -> failure.
+    # These stub weight names allow schema validation, but cannot run WAN.
+    assert upload(bundle.getvalue(), headers)[0] == 400
+    assert not list((root / "input").glob("DaSiWa-batch/*"))
+    for asset in load_manifest(BUNDLE / "config/models.json"):
+        if asset["id"] in {"high", "low", "text", "vae"}:
+            safe_path(root / "models", asset["path"]).write_bytes(b"test stub, not a model")
+    code, payload = upload(bundle.getvalue(), headers)
+    assert code == 202, payload
+    for _ in range(60):
+        state = api("/dasiwa/loop-batch/status")["batch"]
+        if state["state"] != "running":
+            break
+        time.sleep(.25)
+    assert state["state"] == "failed", state
+    assert [j["state"] for j in state["jobs"]] == ["failed", "skipped"], state
+    assert "prompt_id" in state["jobs"][0] and "prompt_id" not in state["jobs"][1], state
+    print("LOOP BATCH SMOKE OK: ZIP upload, real prompt validation/queue, stops after first failure", flush=True)
 
 
 def main():
@@ -134,6 +186,7 @@ def main():
                     assert container.streams.video[0].average_rate == 25
                     assert len(list(container.decode(video=0))) == 25
                 print("SPEECH SAVE SMOKE OK: native LoadAudio -> native speech saver -> 25fps MP4/AAC", flush=True)
+            verify_batch_route(root, port, api)
             print("SMOKE PASSED: CPU startup, all schemas, real RIFE/SPAN weights -> random-weight detector -> MP4 encode/decode. ON/OFF FPS + single loop trim verified. Official detector weights and WAN GPU inference NOT RUN.", flush=True)
         finally:
             stop(child)

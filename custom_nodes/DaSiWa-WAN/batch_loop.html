@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DaSiWa · Loop一括生成</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #14191c; color: #eef3f3; }
+  body { margin: 0; }
+  main { box-sizing: border-box; width: min(780px, 100%); margin: auto; padding: 32px 18px; }
+  h1 { font-size: clamp(1.6rem, 5vw, 2.35rem); margin: 8px 0; }
+  h2 { font-size: 1.2rem; margin: 0 0 12px; }
+  p { line-height: 1.55; }
+  a { color: #93e0ce; }
+  section { background: #20292c; border: 1px solid #354448; border-radius: 14px; padding: 18px; margin: 18px 0; }
+  label { display: block; margin-bottom: 7px; }
+  input, button { font: inherit; }
+  input { width: 100%; margin-bottom: 16px; }
+  button { border: 0; border-radius: 8px; min-height: 44px; padding: 9px 14px; background: #93e0ce; color: #121c1b; font-weight: 650; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #stop { background: #d8dce0; }
+  #message { color: #ffd0a2; overflow-wrap: anywhere; white-space: pre-wrap; }
+  #message:empty { display: none; }
+  .muted { color: #c1cbcb; }
+  ol { padding-inline-start: 28px; }
+  li { padding: 8px 0; border-bottom: 1px solid #354448; overflow-wrap: anywhere; }
+  li small { display: block; color: #ffc783; }
+  code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← ComfyUI</a>
+  <h1>Loop一括生成</h1>
+  <p class="muted">DaSiWa v9 · モザイクなし · 前のMP4を保存してから次を生成</p>
+  <section>
+    <h2>1. ZIPをアップロード</h2>
+    <p><a href="/dasiwa/loop-batch/example">batch.jsonのひな形</a>に、画像名・プロンプト・High／LowのLoRA設定を書き、画像と一緒にZIPへ入れてください。<code>batch.json</code>はZIPの最上位に置きます。</p>
+    <p><a href="/dasiwa/loop-batch/loras" target="_blank" rel="noopener">このPodで使えるLoRA名（High／Low別）</a></p>
+    <form id="upload">
+      <label for="zip">バッチZIP（1〜30件・最大100 MiB）</label>
+      <input type="file" id="zip" accept=".zip,application/zip" required>
+      <button id="start">アップロードして開始</button>
+    </form>
+    <p id="message" role="alert"></p>
+  </section>
+  <section>
+    <h2>2. 進行状況とMP4</h2>
+    <p id="status" aria-live="polite">読み込み中…</p>
+    <ol id="jobs"></ol>
+    <button id="stop" type="button" hidden>現在の1本のあと停止</button>
+    <p class="muted">ブラウザを閉じてもPod稼働中は続きます。Pod再起動後は自動再開しません。途中で失敗したら残りは実行せず、保存済みMP4は残ります。</p>
+  </section>
+</main>
+<script>
+  const base = "/dasiwa/loop-batch";
+  const el = id => document.getElementById(id);
+  const labels = {waiting:"待機", submitted:"キュー投入済み", done:"保存済み", failed:"失敗", skipped:"未実行",
+                  running:"実行中", stopped:"停止済み"};
+  let busy = false, current = null, sequence = 0;
+
+  async function request(path, options) {
+    const response = await fetch(base + path, options);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Podからエラーが返りました");
+    return result;
+  }
+  function render(data) {
+    current = data.batch;
+    el("start").disabled = busy || data.preparing || current?.state === "running";
+    el("stop").hidden = current?.state !== "running";
+    el("stop").disabled = !current || current.stop_requested;
+    if (!current) {
+      el("status").textContent = data.preparing ? "ZIPを検査中…" : "まだ実行していません。";
+      el("jobs").replaceChildren();
+      return;
+    }
+    const done = current.jobs.filter(job => job.state === "done").length;
+    el("status").textContent = `${labels[current.state]} · ${done} / ${current.jobs.length} 本保存${current.stop_requested && current.state === "running" ? " · 停止予約済み" : ""}`;
+    const list = current.jobs.map(job => {
+      const row = document.createElement("li");
+      row.textContent = `${job.image} — ${labels[job.state]}`;
+      if (job.output) {
+        const link = document.createElement("a");
+        link.href = "/view?" + new URLSearchParams(job.output);
+        link.download = job.output.filename;
+        link.textContent = " MP4を保存";
+        row.append(link);
+      }
+      if (job.error) {
+        const error = document.createElement("small");
+        error.textContent = job.error;
+        row.append(error);
+      }
+      return row;
+    });
+    // Don't replace existing download links on every poll.
+    const payload = JSON.stringify(current.jobs);
+    if (el("jobs").dataset.payload !== payload) {
+      el("jobs").replaceChildren(...list);
+      el("jobs").dataset.payload = payload;
+    }
+  }
+  async function refresh() {
+    const seq = ++sequence;
+    try {
+      const data = await request("/status", {cache:"no-store"});
+      if (seq === sequence) render(data);
+    } catch (error) {
+      el("status").textContent = "Podに接続できません。接続が戻ると再表示します。";
+    }
+  }
+  el("upload").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || current?.state === "running") return;
+    const file = el("zip").files[0];
+    if (!file) return;
+    if (file.size > 100 * 1024 ** 2) { el("message").textContent = "ZIPは100 MiB以下にしてください。"; return; }
+    busy = el("start").disabled = true;
+    el("message").textContent = "アップロードと全件チェック中…";
+    try {
+      const batch = await request("/start", {method:"POST", headers:{"X-DaSiWa-Batch":"1"}, body:file});
+      ++sequence;
+      el("message").textContent = "";
+      render({batch});
+    } catch (error) {
+      el("message").textContent = error.message;
+    } finally {
+      busy = false;
+      await refresh();
+    }
+  });
+  el("stop").addEventListener("click", async () => {
+    if (!current || current.state !== "running") return;
+    el("stop").disabled = true;
+    try {
+      const batch = await request("/stop/" + current.id, {method:"POST", headers:{"X-DaSiWa-Batch":"1"}});
+      ++sequence;
+      render({batch});
+    } catch (error) { el("message").textContent = error.message; }
+    await refresh();
+  });
+  async function poll() {
+    await refresh();
+    setTimeout(poll, 2500);
+  }
+  poll();
+</script>
+</body>
+</html>

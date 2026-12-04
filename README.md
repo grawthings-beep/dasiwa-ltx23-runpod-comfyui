@@ -103,6 +103,40 @@ RunPod音声版:
 
 ## 使うworkflowは3本
 
+### 02 Loopの一括生成（モザイクなし）
+
+ComfyUIが開いたURLの末尾を **`/dasiwa/loop-batch`** にすると、バッチ専用画面が開きます。Dockerイメージを更新すれば使えます。新しい環境変数・モデルは不要です。モザイクを一切使わないPodでは、従来どおり `DOWNLOAD_MOSAIC_MODELS=0` で検出モデルの取得を省けます。
+
+1. 画面の「batch.jsonのひな形」を保存し、画像名・プロンプト・LoRA設定を書きます。画像を同じZIPに入れ、`batch.json` はZIPの最上位に置きます。
+2. ZIPを選んで「アップロードして開始」。`jobs` に書いた順番に1本ずつ生成します。前のMP4が保存されるまで次は投入しません。
+3. 同じ画面の「MP4を保存」から取得。ファイルは `output/DaSiWa/batch/<バッチID>/` に連番で残ります。
+
+```json
+{
+  "version": 1,
+  "jobs": [
+    {
+      "image": "images/01.png",
+      "prompt": "Fixed camera. The hair sways gently.\nThe motion returns to the starting pose.",
+      "high": [],
+      "low": [{"name": "wind.safetensors", "strength": 0.6}],
+      "seed": 123456789
+    },
+    {
+      "image": "images/02.jpg",
+      "prompt": "The subject smiles and blinks once, then returns to the opening pose."
+    }
+  ]
+}
+```
+
+- プロンプトは画像ごとに設定。複数行はJSON文字列内の `\n`。LoRAはHigh／Low各3枠、`[]` または省略でOFF。名前は専用画面の一覧から参照し、強度0もOFF。seedを省略すると元のLoopと同じ固定値です。
+- 1〜30件、ZIPは展開前後とも100 MiBまで。PNG／JPG／WebPの静止画（1枚20 MiB、長辺4096 pxまで）。画像名の大文字小文字までJSONと一致させます。
+- 元の02（5秒、RIFE、2倍SPAN）を使用し、モデル・寸法・サンプラーは変更しません。モザイクノードは含みません。別のジョブと同時には実行しないComfyUIの通常キューを利用します。
+- 全件を最初に検査します。実行中にエラーが出たら後続は未実行になり、成功分は残ります。「現在の1本のあと停止」でも後続は投入しません。ブラウザを閉じてもPod稼働中は続きます。Pod再起動でキューは消えます。画面は直近の1バッチを表示し、過去のMP4・入力はディスクに残ります。
+
+### 通常の手動生成
+
 ComfyUIのworkflow一覧 → `DaSiWa-WAN`。
 
 - `01_DaSiWa_v9_I2V`: 普通の画像→動画。
