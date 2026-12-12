@@ -159,7 +159,7 @@ class MosaicTests(unittest.TestCase):
     def test_new_workflow_mosaics_only_generated_frames_and_trims_once(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         import workflows
-        _, old = workflows.build(True)
+        _, old = workflows.build(True, mosaic=True)
         ui, new = workflows.build_mosaic()
         for key in old:
             if key != "14": self.assertEqual(old[key], new[key])

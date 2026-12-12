@@ -156,22 +156,23 @@ seedは比較しやすいよう固定。変化を出すときはHIGH側の`noise
 
 - 各枠の `lora_1` 等でファイルを選び、対応する `enabled_1` 等をON。`strength_1` 等で強度を調節します。
 - **初期状態は全枠OFF / None**。OFFまたは強度0ではファイルを読み込まず、モデルのclone/patchもしません。4 steps / CFG 1 / Shift 5 / RIFE / SPAN / モザイクの設定は維持。
-- 選択肢は配置済みかつ該当High/Low側の既知ファイルだけ。windはLow限定。取り違え・同一ファイルの二重選択・ONなのにNone・モデルキー一致ゼロ・通常LoRAの形状不一致はエラーで停止します。
+- 選択肢は該当High/Low側の既知ファイルだけ。windはLow限定。取り違え・同一ファイルの二重選択・ONなのにNone・モデルキー一致ゼロ・通常LoRAの形状不一致はエラーで停止します。
 - 強度1.0はUIの中立な初期値で、作者推奨値や最適値ではありません。以前の強度を引き継がず、一組ずつOFFと比較してください。
 - iroiroのLow側5本は **WAN 2.1 I2V 720p 14B用を転用する試験枠**。ログにexperimentalと表示します。DaSiWaでの生成品質・ループ適性・配布LoRAの実GPU互換性は未検証です。
 - ComfyUI標準の可逆モデルパッチとして適用し、UMT5には適用しません。永久merge・追加の生LoRAキャッシュなし。ON時にはパッチ用RAM/VRAMと読み込み時間が増え得ます。
 
 | `LORA_PROFILE` | ダウンロード対象 | 追加サイズ |
 |---|---|---:|
-| `all`（既定） | 39本：従来の21本＋Hugging Faceから新規9組（JOIは取得先のみ変更） | 13.45 GB |
+| `ondemand`（既定） | HIGH 19本・LOW 20本を表示。ONかつ強度が0でない枠だけ初回実行時に取得 | 起動時 0 GB |
+| `all` | 39本：従来の21本＋Hugging Faceから新規9組（JOIは取得先のみ変更） | 13.45 GB |
 | `core` | NSFW-22 High/Low、SmoothXXXAnimation High/Low、wind Lowの5本 | 2.15 GB |
 | `none` | 追加LoRAなし。選択欄は残り、OFFで実行可能 | 0 |
 
-取得設定とON/OFFは独立です。環境変数なしでも`all`を取得。起動時の取得量を減らすなら `LORA_PROFILE=core` または `none`。保存済みファイルはprofile変更で削除せず、該当側の選択肢に残します。追加サイズはallが13,454,726,400 bytes、coreが2,147,456,040 bytes。allは本体/後処理と合わせ **49.53 GB**、モザイク検出器は別途約19 MB。80 GB PodローカルVolumeの目安は変更なしですが、出力や古いモデルを溜める場合は空き容量に注意してください。
+旧テンプレートの `LORA_PROFILE=all` は一括取得のまま。高速起動する場合は `ondemand` に変更してください。同一Podで取得済みのファイルは再利用。初めて使う枠のダウンロード・検証はその生成の所要時間に含まれ、取得失敗時は生成を停止します。`DOWNLOAD_MODELS=0` や他のprofileでは配置済みの候補のみ表示します。保存済みファイルはprofile変更で削除せず、該当側の選択肢に残します。追加サイズはallが13,454,726,400 bytes、coreが2,147,456,040 bytes。allは本体/後処理と合わせ **49.53 GB**、モザイク検出器は別途約19 MB。80 GB PodローカルVolumeの目安は変更なしですが、出力や古いモデルを溜める場合は空き容量に注意してください。
 
 取得先・サイズ・SHA256は`config/loras.json`で指定。[uwgm/wanの固定リビジョン](https://huggingface.co/uwgm/wan/tree/7cf05ac615d5f3e290d2901c4364926e103871d0)の20本をHigh/Lowに振り分けています。JOIの2本は旧Civitai配布と同じSHA256なので、名前とIDを維持し、検証済みファイルが残っていれば再取得しません。HFはXet優先、失敗時aria2。Civitai専用の残り2本はmodelVersion/fileIdを指定してaria2。既存の`DOWNLOAD_WORKERS`を共有し、重みはGit/GHCRに含めません。
 
-`HF_TOKEN`には `uwgm/nikke-civitai-backup` の読取権限、`CIVITAI_API_TOKEN`には追加LoRAの取得権限も必要です。非公開バックアップは起動時に`main`のHEADから**サイズ/SHA256一致を確認してcommitを固定**し転送します。同名ファイルの差し替えは停止し、無断で別重みに更新しません。他のHFはrevisionも固定済み。`MODEL_SOURCE=hf`と`LORA_PROFILE=all`はCivitai専用2本を取得できず停止するため、通常は `MODEL_SOURCE=auto` を使用してください。
+`HF_TOKEN`には `uwgm/nikke-civitai-backup` の読取権限、`CIVITAI_API_TOKEN`には追加LoRAの取得権限も必要です。非公開バックアップは取得時に`main`のHEADから**サイズ/SHA256一致を確認してcommitを固定**し転送します。同名ファイルの差し替えは停止し、無断で別重みに更新しません。他のHFはrevisionも固定済み。`MODEL_SOURCE=hf`と`LORA_PROFILE=all`はCivitai専用2本を取得できず停止するため、通常は `MODEL_SOURCE=auto` を使用してください。
 
 全対象のアクセス・容量確認後に転送し、取得後はSHA256とsafetensorsヘッダー検証後に正式配置。`DOWNLOAD_MODELS=0`も選択profile全ファイルを検証します。未取得ファイルを成功扱いで隠しません。認証エラー時は権限を直すか、必要範囲にprofileを絞ってください。
 
@@ -190,7 +191,7 @@ CFG 1ではnegativeは通常評価されません。`closed mouth, unchanged exp
 - 処理順: **VAE decode → RIFE x2（生成解像度）→ Loopのみ終端1枚除去 → SPAN x2 → 03のみモザイク → MP4**。
 - RIFEは1組ずつ推論、CUDAではFP16・ensemble OFF・コンパイルなし。前の組の右フレームを次の左に再利用します。CUDA OOM時はモデルを退避し、その組からGPU再試行。再度不足した場合のみCPU/FP32へ切り替えます。終了時にRIFE重みとwarp gridを解放します。
 - SPANは標準のFP32入力時、ComfyUIにモデルの配置を1動画につき1度依頼します。従来と同じ512pxタイル・重なり32pxの合成マスクを動画内で再利用し、GPUではタイルを合成した後で1枚ずつCPUへ戻します。CUDA OOM時はそのフレームからComfyUI標準のタイル縮小再試行へ戻します。
-- RIFEとSPANの`enabled`で個別にOFFにできます。**RIFEのFPS出力を保存ノードへ接続済み**なので、RIFE OFFなら保存も16 fpsへ戻ります。ノードのバイパスではなく、このスイッチを使ってください。
+- RIFEとSPANの`enabled`（02のSPANは保存ノードの`upscale_2x`）で個別にOFFにできます。**RIFEのFPS出力を保存ノードへ接続済み**なので、RIFE OFFなら保存も16 fpsへ戻ります。ノードのバイパスではなく、このスイッチを使ってください。
 - Loopの終端処理はRIFEノードだけが担当。モザイクとSave MP4の`trim_last_frame`は両方OFFにしてください。81→161→160枚、OFF時は81→80枚で、どちらも5秒です。入力画像を途中へ差し込む処理はありません。
 - 補間は動きの不連続感の改善候補ですが、生成済みの体の変形・誤った動作・ループの速度不一致を修復する保証はありません。SPANも元のディテールの完全復元を保証しません。
 - 後処理時間とRAM使用量は増えます。160枚・1440×1920のfloat32 RGBだけで約5.3 GB、モザイク等の中間バッファは別途必要。CPU RAMは引き続き64 GB以上を目安にしてください。各工程の秒数は`[dasiwa-post]`ログに出します。実GPUでの追加秒数は未計測です。
@@ -222,7 +223,7 @@ RIFEは前repoと同じ固定版の純PyTorchアーキテクチャのみ同梱�
 - 全3本にRIFE x2 / SPAN x2、03のみその後にモザイク。音声生成はなし。保存はMP4、H.264 CRF18・veryfast。生成解像度/フレーム数を下げません。
 - VAEは通常decode。固定ComfyUIのOOM時tiled fallbackに任せます。タイル化は時間/画質特性が変わり得ます。
 
-連続生成の時間比較は、同じGPU・画像・prompt・LoRAで初回を除き、HIGHのseedだけを変えた数回の `Prompt executed in` を比較します。入力が完全に同じだとComfyUIが処理を省略します。後処理の内訳は `[dasiwa-post] RIFE`、`SPAN`、`MP4` の `seconds`。02の既定では `device=cuda`（RIFE、SPAN）と `fast_frames=160`（SPAN）が目安です。これらを差し引いた残りはモデル読み込み・サンプリング・VAE等の合計です。
+連続生成の時間比較は、同じGPU・画像・prompt・LoRAで初回を除き、HIGHのseedだけを変えた数回の `Prompt executed in` を比較します。入力が完全に同じだとComfyUIが処理を省略します。02/03ではプロンプト変更時に画像側のVAE処理を再利用できます（キャッシュが残る場合）。`[dasiwa-time]` は実行したHIGH・LOW・VAE等のノード時間、`[dasiwa-post]` は後処理。02はSPANとMP4を並行処理し、約5.31 GBの拡大後の全フレーム用バッファを省きます。`includes_span=True` のMP4秒数にSPAN秒数を重複加算しないでください。
 
 Dockerビルド時に実SPAN重みと固定版ComfyUIのタイル合成結果をCPUで画素単位に比較します。**GPU未接続のCIでは実生成の品質・速度は評価できません。**
 

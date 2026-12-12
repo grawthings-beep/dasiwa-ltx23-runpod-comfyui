@@ -72,11 +72,11 @@ def load_manifest(path):
     return sorted(assets, key=lambda a: -a["size"])
 
 
-def selected_manifest(base, loras, profile="all"):
-    if profile not in ("none", "core", "all"):
-        raise ValueError("LORA_PROFILE must be none, core or all")
+def selected_manifest(base, loras, profile="ondemand"):
+    if profile not in ("none", "core", "all", "ondemand"):
+        raise ValueError("LORA_PROFILE must be ondemand, none, core or all")
     assets = load_manifest(base)
-    if profile != "none":
+    if profile in ("core", "all"):
         assets += [a for a in load_manifest(loras) if profile == "all" or a["profile"] == "core"]
     if len({a["id"] for a in assets}) != len(assets) or len({a["path"] for a in assets}) != len(assets):
         raise ValueError("Duplicate base/LoRA asset")
@@ -84,11 +84,8 @@ def selected_manifest(base, loras, profile="all"):
 
 
 def digest(path):
-    h = hashlib.sha256()
     with path.open("rb") as f:
-        for block in iter(lambda: f.read(8 * 1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def receipt(path):
@@ -298,17 +295,22 @@ def transfer(asset, plan, root, connections):
     return {"id": asset["id"], "engine": engine, "seconds": round(elapsed, 2), "bytes": asset["size"]}
 
 
-def provision(manifest, root, *, workers=3, connections=16, headroom_gb=10, source="auto", progress=None):
+def provision(manifest, root, **options):
+    return provision_assets(load_manifest(manifest), root, **options)
+
+
+def provision_assets(assets, root, *, workers=3, connections=16, headroom_gb=10, source="auto", progress=None):
     if source not in ("auto", "hf", "civitai") or not 1 <= workers <= 4 or not 1 <= connections <= 16 or not math.isfinite(headroom_gb) or headroom_gb < 0:
         raise ValueError("Invalid provisioning settings")
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    assets = load_manifest(manifest)
     if progress:
         progress("recovering-staged", "前回取得済みのモデルがあれば検証して再利用します")
     for asset in assets:
         recover_staged(root, asset)
     missing = [a for a in assets if not valid(safe_path(root, a["path"]), a)]
+    if not missing and not progress:
+        return []  # Cached LoRAs need no worker pool or new free space.
     for a in missing:
         if safe_path(root, a["path"]).exists():
             raise RuntimeError(f"{a['id']}: existing final file is invalid; move it aside before retrying. Not overwritten.")

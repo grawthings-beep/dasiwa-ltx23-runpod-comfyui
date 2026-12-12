@@ -139,7 +139,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(condition["start_image"], condition["end_image"])
         self.assertFalse(api["14"]["inputs"]["trim_last_frame"])
         self.assertTrue(api["17"]["inputs"]["loop"])
-        self.assertEqual(api["14"]["inputs"]["images"], ["18", 0])
+        self.assertNotIn("positive", condition)
+        self.assertEqual(api["21"]["inputs"]["features"], ["10", 0])
+        for sampler in ("11", "12"):
+            self.assertEqual(api[sampler]["inputs"]["positive"], ["21", 0])
+            self.assertEqual(api[sampler]["inputs"]["negative"], ["21", 1])
+        self.assertEqual(api["14"]["inputs"]["images"], ["17", 0])
         self.assertEqual(api["14"]["inputs"]["fps"], ["17", 1])
 
     def test_ui_links_and_nonoverlapping_cards(self):

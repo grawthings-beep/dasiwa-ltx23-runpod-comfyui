@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import models
+import fetch_loras
 
 spec = importlib.util.spec_from_file_location("lora_stack", ROOT / "custom_nodes/DaSiWa-WAN/lora_stack.py")
 stack = importlib.util.module_from_spec(spec)
@@ -20,7 +22,7 @@ spec.loader.exec_module(stack)
 
 class CatalogueTests(unittest.TestCase):
     def test_profiles_and_exact_sizes(self):
-        for profile, count, size in (("none", 0, 0), ("core", 5, 2147456040), ("all", 39, 13454726400)):
+        for profile, count, size in (("none", 0, 0), ("ondemand", 0, 0), ("core", 5, 2147456040), ("all", 39, 13454726400)):
             data = models.selected_manifest(ROOT / "config/models.json", ROOT / "config/loras.json", profile)
             self.assertEqual(len(data["assets"]), 6 + count)
             self.assertEqual(sum(a["size"] for a in data["assets"]), 36072811553 + size)
@@ -30,6 +32,29 @@ class CatalogueTests(unittest.TestCase):
                 self.assertEqual(len(models.load_manifest(path)), 6 + count)
         with self.assertRaisesRegex(ValueError, "LORA_PROFILE"):
             models.selected_manifest(None, None, "ALL-typo")
+
+    @mock.patch.dict(os.environ, LORA_PROFILE="ondemand", DOWNLOAD_MODELS="1")
+    def test_on_demand_selection_and_offline(self):
+        self.assertEqual(len(stack.choices("high", [])), 20)
+        self.assertEqual(len(stack.choices("low", [])), 21)
+        model = object()
+        name = "wind.safetensors"
+        asset = stack.catalogue()[name]
+        self.assertEqual(fetch_loras.requested("low", [asset["id"]]), [asset])
+        for bad in ([], ["../../x"], ["unknown"], [asset["id"]] * 2):
+            with self.assertRaises(ValueError):
+                fetch_loras.requested("low", bad)
+        with self.assertRaises(ValueError):
+            fetch_loras.requested("high", [asset["id"]])
+        with mock.patch.object(stack.subprocess, "run") as run:
+            self.assertIs(stack.apply(model, "low", {"lora_1": name}), model)
+            self.assertIs(stack.apply(model, "low", {"lora_1": name, "enabled_1": True, "strength_1": 0}), model)
+            run.assert_not_called()
+        with mock.patch.dict(os.environ, DOWNLOAD_MODELS="0"):
+            self.assertEqual(stack.choices("low", []), ["None"])
+            self.assertEqual(stack.choices("low", [name]), ["None", name])
+            with self.assertRaisesRegex(RuntimeError, "disabled"):
+                fetch_loras.fetch("low", [asset["id"]])
 
     def test_catalogue_sides_and_accelerators_absent(self):
         records = stack.catalogue()
@@ -124,6 +149,31 @@ class SelectionTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_worker_verifies_and_reuses_only_requested_lora(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, LORA_PROFILE="ondemand",
+                WORKSPACE_DIR=temp, DOWNLOAD_MODELS="1", MODEL_DISK_HEADROOM_GB="0"), mock.patch.object(sys, "path", sys.path.copy()):
+            asset = dict(stack.catalogue()["wind.safetensors"])
+            header = b'{"weight":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}'
+            payload = len(header).to_bytes(8, "little") + header + b"x"
+            asset.update(size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+            sdk = types.ModuleType("huggingface_hub")
+            sdk.hf_hub_url = mock.Mock()
+            stage = Path(temp) / "download"
+            stage.write_bytes(payload)
+            sdk.hf_hub_download = mock.Mock(return_value=str(stage))
+            with mock.patch.dict(sys.modules, {"huggingface_hub": sdk}), mock.patch.object(
+                    fetch_loras, "load_manifest", return_value=[asset]), mock.patch.object(
+                    models, "resolve_source", return_value={"engine": "hf"}) as source:
+                self.assertEqual(fetch_loras.fetch("low", [asset["id"]])[0]["id"], asset["id"])
+                final = Path(temp) / "models" / asset["path"]
+                self.assertEqual(final.read_bytes(), payload)
+                self.assertEqual(fetch_loras.fetch("low", [asset["id"]]), [])
+                final.write_bytes(b"bad")
+                with self.assertRaisesRegex(RuntimeError, "invalid"):
+                    fetch_loras.fetch("low", [asset["id"]])
+                source.assert_called_once()
+                sdk.hf_hub_download.assert_called_once()
+
     def test_private_main_frozen_after_identity_check(self):
         asset = next(a for a in stack.catalogue().values() if a.get("revision") == "main")
         sdk = types.ModuleType("huggingface_hub")

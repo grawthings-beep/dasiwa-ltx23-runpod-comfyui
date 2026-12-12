@@ -61,7 +61,8 @@ def verify_batch_route(root, port, api):
     with urllib.request.urlopen(endpoint, timeout=10) as page:
         assert "Loop一括生成" in page.read().decode("utf-8")
     assert api("/dasiwa/loop-batch/example")["version"] == 1
-    assert api("/dasiwa/loop-batch/loras") == {"high": [], "low": []}
+    catalogue = api("/dasiwa/loop-batch/loras")
+    assert len(catalogue["high"]) == 19 and len(catalogue["low"]) == 20
     assert api("/dasiwa/loop-batch/status")["batch"] is None
 
     def upload(data, headers):
@@ -110,6 +111,7 @@ def main():
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         os.environ.update(PORT=str(port), LISTEN="127.0.0.1", COMFYUI_ARGS="--cpu", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
+        os.environ.update(WORKSPACE_DIR=str(root), LORA_PROFILE="ondemand", DOWNLOAD_MODELS="1")
         prepare(root, root / "config")
         fetch_post_models(root)
         verify_tiling(root)
@@ -155,6 +157,8 @@ def main():
             import av
             for name, rife, scale, loop, expected, fps, width in (
                 ("loop-post", True, True, True, 6, 32, 128),
+                ("stream-post", True, True, True, 6, 32, 128),
+                ("stream-native", False, False, True, 3, 16, 64),
                 ("loop-disabled", False, False, True, 3, 16, 64),
                 ("i2v-post", True, True, False, 7, 32, 128),
             ):
@@ -165,6 +169,10 @@ def main():
                     "3": {"class_type": "DaSiWaAutoMosaic", "inputs": {"images": ["5", 0], "coverage_preset": "JUST", "confidence": .95, "iou_threshold": .5, "block_size": 20, "max_gap_frames": 3, "target_classes": "pussy,penis,testicles", "device": "cpu", "trim_last_frame": False}},
                     "2": {"class_type": "DaSiWaSaveMP4", "inputs": {"images": ["3", 0], "fps": ["4", 1], "filename_prefix": "smoke/" + name, "crf": 18, "trim_last_frame": False}},
                 }
+                if name.startswith("stream-"):
+                    del prompt["5"], prompt["3"]
+                    prompt["2"]["class_type"] = "DaSiWaStreamMP4"
+                    prompt["2"]["inputs"].update(images=["4", 0], upscale_2x=scale)
                 result = api("/prompt", {"prompt": prompt, "client_id": "build-smoke"})
                 prompt_id = result["prompt_id"]
                 for _ in range(120):

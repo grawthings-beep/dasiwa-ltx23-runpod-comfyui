@@ -1,7 +1,10 @@
 """Three optional model-only LoRAs per stage; no extra node pack or weight cache."""
 import json
 import math
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 NONE = "None"
 SLOTS = 3
@@ -14,8 +17,15 @@ def catalogue():
     return {a["path"].split("/", 1)[1]: a for a in json.loads(path.read_text(encoding="utf-8"))["assets"]}
 
 
+def on_demand():
+    return (os.getenv("LORA_PROFILE") == "ondemand"
+            and os.getenv("DOWNLOAD_MODELS", "1").lower() in ("1", "yes", "true", "on"))
+
+
 def choices(stage, available):
     records = catalogue()
+    if on_demand():
+        available = records
     return [NONE] + sorted(name for name in available if name in records and records[name]["stage"] == stage)
 
 
@@ -36,7 +46,7 @@ def selected(stage, values):
             continue
         name = values.get(f"lora_{i}", NONE)
         if name == NONE:
-            raise ValueError(f"LoRA slot {i}: select a downloaded {stage.upper()} LoRA or switch the slot OFF")
+            raise ValueError(f"LoRA slot {i}: select a {stage.upper()} LoRA or switch the slot OFF")
         if name not in records or records[name]["stage"] != stage:
             raise ValueError(f"LoRA slot {i}: file is not in the {stage.upper()} catalogue")
         if name in seen:
@@ -80,10 +90,17 @@ def apply(model, stage, values):
     import comfy.lora_convert
     import comfy.utils
 
+    root = None
+    if on_demand():
+        root = Path(os.environ["WORKSPACE_DIR"]) / "models"
+        ids = [entry[2]["id"] for entry in entries]
+        result = subprocess.run([sys.executable, "/opt/wan22/scripts/fetch_loras.py", stage, *ids])
+        if result.returncode:
+            raise RuntimeError(f"{stage.upper()} LoRA download/verification failed: {', '.join(ids)}. Check Pod logs.")
     current = model
     for name, strength, record in entries:
-        path = folder_paths.get_full_path_or_raise("loras", name)
-        # The provisioner checks full SHA256 before Comfy starts. This also
+        path = str(root / record["path"]) if root else folder_paths.get_full_path_or_raise("loras", name)
+        # The provisioner checks full SHA256 before first use. This also
         # catches accidental truncation/replacement in a running Pod quickly.
         if Path(path).stat().st_size != record["size"]:
             raise ValueError(f"{name}: unexpected file size; re-provision the LoRA")

@@ -1,14 +1,14 @@
-"""One small native extension; no pip installs, model downloads or monkey patches."""
+"""Native WAN extension. Optional LoRA downloads run in a separate process."""
 import json
 import os
 import time
 from fractions import Fraction
 import av
-import torch
 import folder_paths
 from comfy_api.latest import ComfyExtension, io, ui
 from .mosaic_nodes import WanAutoMosaicVideo, MODEL_FILENAME, DEFAULT_CLASSES, DEFAULT_BLOCK_SIZE
-from . import postprocess, lora_stack
+from . import postprocess, lora_stack, stream_video
+from .loop_inputs import DaSiWaLoopEncode, DaSiWaLoopPrompt
 
 
 class DaSiWaLoraHigh(io.ComfyNode):
@@ -92,23 +92,29 @@ class DaSiWaAutoMosaic(io.ComfyNode):
 
 
 class DaSiWaSaveMP4(io.ComfyNode):
+    streaming = False
+
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="DaSiWaSaveMP4", display_name="Save MP4 · DaSiWa", category="DaSiWa/video", is_output_node=True,
+        label = "SPAN 2x + Save MP4 · Stream" if cls.streaming else "Save MP4 · DaSiWa"
+        return io.Schema(node_id=cls.__name__, display_name=label, category="DaSiWa/video", is_output_node=True,
             inputs=[io.Image.Input("images"), io.Float.Input("fps", default=16, min=1, max=120, step=1),
                     io.String.Input("filename_prefix", default="DaSiWa/video"),
                     io.Int.Input("crf", default=18, min=0, max=51),
-                    io.Boolean.Input("trim_last_frame", default=False, tooltip="Loop variant: remove the repeated endpoint, not insert a source image.")],
+                    io.Boolean.Input("trim_last_frame", default=False, tooltip="Keep OFF for Loop: RIFE already removed the endpoint.")]
+                    + ([io.Boolean.Input("upscale_2x", default=True)] if cls.streaming else []),
             hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo])
 
     @classmethod
-    def execute(cls, images, fps, filename_prefix, crf, trim_last_frame):
+    def execute(cls, images, fps, filename_prefix, crf, trim_last_frame, upscale_2x=False):
         started = time.monotonic()
         if images.ndim != 4 or len(images) < 1 or (trim_last_frame and len(images) < 2):
             raise ValueError("Expected a nonempty video (at least 2 frames when trimming)")
         if trim_last_frame:
             images = images[:-1]
         height, width = images.shape[1:3]
+        if cls.streaming and upscale_2x:
+            height, width = 2 * height, 2 * width
         if height % 2 or width % 2:
             raise ValueError("H.264 output needs even width and height")
         folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(filename_prefix, folder_paths.get_output_directory(), width, height)
@@ -127,15 +133,13 @@ class DaSiWaSaveMP4(io.ComfyNode):
                 stream.width, stream.height = width, height
                 stream.pix_fmt = "yuv420p"
                 stream.options = {"crf": str(crf), "preset": "veryfast"}
-                # Framewise conversion avoids a second full-video uint8 buffer.
-                for tensor in images:
-                    # Only mutate the private clamp result, never a cached input.
-                    rgb = tensor[..., :3].detach().clamp(0, 1)
-                    array = rgb.mul_(255).round_().to(device="cpu", dtype=torch.uint8).numpy()
-                    del rgb
-                    frame = av.VideoFrame.from_ndarray(array, format="rgb24")
-                    for packet in stream.encode(frame):
-                        container.mux(packet)
+                if cls.streaming:
+                    stream_video.encode(container, stream, images, upscale_2x)
+                else:
+                    for tensor in images:
+                        frame = av.VideoFrame.from_ndarray(stream_video.rgb8(tensor), format="rgb24")
+                        for packet in stream.encode(frame):
+                            container.mux(packet)
                 for packet in stream.encode():
                     container.mux(packet)
             os.replace(partial, path)
@@ -143,14 +147,19 @@ class DaSiWaSaveMP4(io.ComfyNode):
             if os.path.isfile(partial):
                 os.unlink(partial)
             raise
-        print(f"[dasiwa-post] MP4 {len(images)} frames {width}x{height} "
+        print(f"[dasiwa-post] MP4 {len(images)} frames {width}x{height} includes_span={cls.streaming and upscale_2x} "
               f"seconds={time.monotonic() - started:.3f}", flush=True)
         return io.NodeOutput(ui=ui.PreviewVideo([ui.SavedResult(name, subfolder, io.FolderType.output)]))
 
 
+class DaSiWaStreamMP4(DaSiWaSaveMP4):
+    streaming = True
+
+
 class DaSiWaExtension(ComfyExtension):
     async def get_node_list(self):
-        return [DaSiWaSaveMP4, DaSiWaAutoMosaic, DaSiWaRIFE2x, DaSiWaUpscale2x, DaSiWaLoraHigh, DaSiWaLoraLow]
+        return [DaSiWaSaveMP4, DaSiWaStreamMP4, DaSiWaAutoMosaic, DaSiWaRIFE2x, DaSiWaUpscale2x,
+                DaSiWaLoraHigh, DaSiWaLoraLow, DaSiWaLoopEncode, DaSiWaLoopPrompt]
 
 
 async def comfy_entrypoint():

@@ -145,7 +145,7 @@ def register():
                         return web.json_response({"error": "ZIP must be no larger than 100 MiB"}, status=413)
                     bundle.write(data)
                 bundle.seek(0)
-                installed = set(folder_paths.get_filename_list("loras"))
+                installed = set(lora_stack.catalogue() if lora_stack.on_demand() else folder_paths.get_filename_list("loras"))
                 jobs, root = await asyncio.to_thread(
                     loop.prepare_bundle, bundle, Path(folder_paths.get_input_directory()),
                     batch_id, lora_stack.catalogue(), installed)

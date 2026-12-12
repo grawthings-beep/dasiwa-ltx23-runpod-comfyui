@@ -142,20 +142,12 @@
     }
   },
   "10": {
-    "class_type": "WanFirstLastFrameToVideo",
+    "class_type": "DaSiWaLoopEncode",
     "inputs": {
       "width": 720,
       "height": 960,
       "length": 81,
       "batch_size": 1,
-      "positive": [
-        "7",
-        0
-      ],
-      "negative": [
-        "8",
-        0
-      ],
       "vae": [
         "9",
         0
@@ -171,6 +163,26 @@
     },
     "_meta": {
       "title": "03 · Width / Height / Frames · batch = 1"
+    }
+  },
+  "21": {
+    "class_type": "DaSiWaLoopPrompt",
+    "inputs": {
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "features": [
+        "10",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Loop · Attach text to image features"
     }
   },
   "11": {
@@ -190,16 +202,16 @@
         0
       ],
       "positive": [
-        "10",
+        "21",
         0
       ],
       "negative": [
-        "10",
+        "21",
         1
       ],
       "latent_image": [
         "10",
-        2
+        1
       ]
     },
     "_meta": {
@@ -223,11 +235,11 @@
         0
       ],
       "positive": [
-        "10",
+        "21",
         0
       ],
       "negative": [
-        "10",
+        "21",
         1
       ],
       "latent_image": [

@@ -142,20 +142,12 @@
     }
   },
   "10": {
-    "class_type": "WanFirstLastFrameToVideo",
+    "class_type": "DaSiWaLoopEncode",
     "inputs": {
       "width": 720,
       "height": 960,
       "length": 81,
       "batch_size": 1,
-      "positive": [
-        "7",
-        0
-      ],
-      "negative": [
-        "8",
-        0
-      ],
       "vae": [
         "9",
         0
@@ -171,6 +163,26 @@
     },
     "_meta": {
       "title": "03 · Width / Height / Frames · batch = 1"
+    }
+  },
+  "21": {
+    "class_type": "DaSiWaLoopPrompt",
+    "inputs": {
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ],
+      "features": [
+        "10",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Loop · Attach text to image features"
     }
   },
   "11": {
@@ -190,16 +202,16 @@
         0
       ],
       "positive": [
-        "10",
+        "21",
         0
       ],
       "negative": [
-        "10",
+        "21",
         1
       ],
       "latent_image": [
         "10",
-        2
+        1
       ]
     },
     "_meta": {
@@ -223,11 +235,11 @@
         0
       ],
       "positive": [
-        "10",
+        "21",
         0
       ],
       "negative": [
-        "10",
+        "21",
         1
       ],
       "latent_image": [
@@ -270,21 +282,8 @@
       "title": "07 · RIFE 4.9 · 16 -> 32 FPS · loop trim"
     }
   },
-  "18": {
-    "class_type": "DaSiWaUpscale2x",
-    "inputs": {
-      "enabled": true,
-      "images": [
-        "17",
-        0
-      ]
-    },
-    "_meta": {
-      "title": "08 · 2x NomosUni SPAN · 1440 x 1920"
-    }
-  },
   "14": {
-    "class_type": "DaSiWaSaveMP4",
+    "class_type": "DaSiWaStreamMP4",
     "inputs": {
       "fps": [
         "17",
@@ -293,13 +292,14 @@
       "filename_prefix": "DaSiWa/loop",
       "crf": 18,
       "trim_last_frame": false,
+      "upscale_2x": true,
       "images": [
-        "18",
+        "17",
         0
       ]
     },
     "_meta": {
-      "title": "09 · Save MP4 · 160 frames = 5 seconds"
+      "title": "08 · SPAN 2x + MP4 · 160 frames / 5s"
     }
   }
 }

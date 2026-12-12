@@ -151,8 +151,8 @@ def prepare_bundle(zip_path, input_root, batch_id, catalog, installed):
 def loop_graph():
     template = TEMPLATE if TEMPLATE.is_file() else REPO / "api/02_DaSiWa_v9_Loop.json"
     graph = json.loads(template.read_text(encoding="utf-8"))
-    expected = {"1": "LoadImage", "7": "CLIPTextEncode", "10": "WanFirstLastFrameToVideo",
-                "11": "KSamplerAdvanced", "14": "DaSiWaSaveMP4", "17": "DaSiWaRIFE2x",
+    expected = {"1": "LoadImage", "7": "CLIPTextEncode", "10": "DaSiWaLoopEncode",
+                "11": "KSamplerAdvanced", "14": "DaSiWaStreamMP4", "17": "DaSiWaRIFE2x",
                 "19": "DaSiWaLoraHigh", "20": "DaSiWaLoraLow"}
     if (any(graph.get(i, {}).get("class_type") != cls for i, cls in expected.items())
         or any("mosaic" in n["class_type"].lower() for n in graph.values())

@@ -184,11 +184,13 @@ def main():
         if server.poll() is not None:
             raise RuntimeError("Startup status server could not bind port 8188")
         manifest = config / "selected-models.json"
-        lora_profile = os.environ.get("LORA_PROFILE", "all").lower()
+        lora_profile = os.environ.get("LORA_PROFILE", "ondemand").lower()
+        os.environ["LORA_PROFILE"] = lora_profile
+        os.environ["WORKSPACE_DIR"] = str(root)
         selected = add_lipsync_assets(add_audio_assets(selected_manifest(BUNDLE / "config/models.json", BUNDLE / "config/loras.json", lora_profile)))
         atomic_json(manifest, selected)
         loras = [a for a in selected["assets"] if a["path"].startswith("loras/")]
-        print(f"LORA PROFILE: {lora_profile} / {len(loras)} files / {sum(a['size'] for a in loras)/1e9:.2f} GB; workflow switches default OFF", flush=True)
+        print(f"LORA PROFILE: {lora_profile} / {len(loras)} startup files / {sum(a['size'] for a in loras)/1e9:.2f} GB; workflow switches default OFF", flush=True)
         results = []
         if truth(os.environ.get("DOWNLOAD_MOSAIC_MODELS", "1")):
             progress("mosaic-model", "自動モザイク検出モデル（約19 MB）を取得・検証しています")

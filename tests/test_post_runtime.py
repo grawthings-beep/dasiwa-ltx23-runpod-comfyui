@@ -55,6 +55,30 @@ class PostRuntimeTests(unittest.TestCase):
         self.assertEqual(self.native.ImageUpscaleWithModel.execute.call_count, 2)
         self.mm.unload_all_models.assert_not_called()
 
+    def test_stream_order_rgb_and_failure(self):
+        import av
+        video = importlib.import_module("test_post_nodes.stream_video")
+        original = self.data.clone()
+        model = mock.Mock(scale=2)
+        model.patcher.load_device = torch.device("cpu")
+        model.side_effect = lambda data: data.repeat_interleave(2, 2).repeat_interleave(2, 3)
+        self.native.UpscaleModelLoader.execute.return_value.result = [model]
+        for active in (True, False):
+            frames = self.post.upscale(self.data, enabled=active)
+            stream, container = mock.Mock(), mock.Mock()
+            stream.encode.side_effect = lambda frame: [frame]
+            video.encode(container, stream, self.data, active)
+            self.assertEqual(container.mux.call_count, len(frames))
+            for call, tensor in zip(container.mux.call_args_list, frames):
+                frame = call.args[0]
+                self.assertIsInstance(frame, av.VideoFrame)
+                self.assertTrue(torch.equal(torch.from_numpy(frame.to_ndarray(format="rgb24")),
+                                            (tensor * 255).round().byte()))
+        self.assertTrue(torch.equal(self.data, original))
+        stream.encode.side_effect = RuntimeError("encoder error")
+        with self.assertRaisesRegex(RuntimeError, "encoder error"):
+            video.encode(container, stream, self.data, True)
+
     def test_rife_reuses_frames_and_retries_failed_pair(self):
         arch = importlib.import_module("test_post_nodes.rife_arch")
         matrix_to = torch.Tensor.to

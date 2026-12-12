@@ -166,20 +166,25 @@ class _SpanTiles:
         return result.movedim(1, -1).clamp_(0, 1).contiguous()
 
 
-def _store_frame(dest, frame):
+def _checked_frame(frame, h, w):
     import torch
-    if frame.shape != dest.shape or not torch.isfinite(frame).all():
+    if tuple(frame.shape) != (1, h * 2, w * 2, 3) or not torch.isfinite(frame).all():
         raise RuntimeError("Invalid SPAN output; refusing to save")
-    dest.copy_(frame.detach())
+    return frame[0].detach()
 
 
-def upscale(images, enabled=True):
+def upscale(images, enabled=True, *, emit=None):
     import torch
     from comfy import model_management as mm
     from comfy.utils import ProgressBar
     from comfy_extras.nodes_upscale_model import UpscaleModelLoader, ImageUpscaleWithModel
     _check_images(images)
     if not enabled:
+        if emit is not None:
+            for frame in images:
+                mm.throw_exception_if_processing_interrupted()
+                emit(frame)
+            return
         return images
     verified_path("upscale_models", UPSCALE_NAME)
     started = time.monotonic()
@@ -187,7 +192,7 @@ def upscale(images, enabled=True):
     if model.scale != 2:
         raise RuntimeError("Expected the pinned 2x SPAN model")
     n, h, w, c = images.shape
-    output = torch.empty((n, h * 2, w * 2, c), device="cpu", dtype=torch.float32)
+    output = None if emit is not None else torch.empty((n, h * 2, w * 2, c), device="cpu", dtype=torch.float32)
     progress = ProgressBar(n)
     device = model.patcher.load_device
     fast = images.dtype == torch.float32 and mm.intermediate_dtype() == torch.float32
@@ -204,7 +209,7 @@ def upscale(images, enabled=True):
                             required = 512 * 512 * 3 * 4 * 2 * 384 + h * w * 192
                             mm.load_models_gpu([model.patcher], memory_required=required, force_full_load=True)
                             plan = _SpanTiles(h, w, device)
-                        _store_frame(output[i:i+1], plan.frame(model, images[i:i+1]))
+                        frame = _checked_frame(plan.frame(model, images[i:i+1]), h, w)
                         fast_frames += 1
                     except Exception as exc:
                         if device.type != "cuda":
@@ -215,12 +220,19 @@ def upscale(images, enabled=True):
                         print(f"[dasiwa-post] SPAN CUDA OOM at frame {i}: retry with Comfy tiling", flush=True)
                 if not fast:
                     # Native 512 -> 256 -> 128 tile retry, without changing any earlier frames.
-                    _store_frame(output[i:i+1], ImageUpscaleWithModel.execute(model, images[i:i+1]).result[0])
+                    frame = _checked_frame(ImageUpscaleWithModel.execute(model, images[i:i+1]).result[0], h, w)
+                if emit is None:
+                    output[i].copy_(frame)
+                else:
+                    # Never retry an encoder error as a tile OOM; each frame is sent once.
+                    emit(frame)
+                del frame
                 progress.update(1)
     finally:
         del plan
         mm.unload_model_and_clones(model.patcher)
         del model
-    print(f"[dasiwa-post] SPAN {n} frames {w}x{h}->{w*2}x{h*2} "
+    operation = "SPAN+stream" if emit is not None else "SPAN"
+    print(f"[dasiwa-post] {operation} {n} frames {w}x{h}->{w*2}x{h*2} "
           f"device={device} fast_frames={fast_frames} seconds={time.monotonic() - started:.3f}", flush=True)
     return output

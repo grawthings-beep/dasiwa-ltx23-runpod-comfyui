@@ -26,6 +26,24 @@ def main():
     spec.loader.exec_module(pack)
     stack = pack.lora_stack
 
+    from comfy_extras.nodes_wan import WanFirstLastFrameToVideo
+    start = torch.zeros(1, 64, 64, 3)
+    end = torch.ones_like(start)
+    vae = types.SimpleNamespace(latent_channels=16, spacial_compression_encode=lambda: 8,
+                                encode=lambda frames: frames.clone())
+    pos = [[torch.ones(1), {"keep": 11}]]
+    neg = [[torch.zeros(1), {"keep": 12}]]
+    native = WanFirstLastFrameToVideo.execute(pos, neg, vae, 64, 64, 9, 1, start_image=start, end_image=end).result
+    features, latent = pack.DaSiWaLoopEncode.execute(vae, start, end, 64, 64, 9, 1).result
+    linked = pack.DaSiWaLoopPrompt.execute(pos, neg, features).result
+    assert torch.equal(latent["samples"], native[2]["samples"])
+    for actual, ref in zip(linked, native[:2]):
+        assert actual[0][0] is ref[0][0]
+        assert actual[0][1].keys() == ref[0][1].keys() and actual[0][1]["keep"] == ref[0][1]["keep"]
+        for key in ("concat_latent_image", "concat_mask"):
+            assert torch.equal(actual[0][1][key], ref[0][1][key])
+    print("LOOP PARITY OK: native WAN masks, inputs to dummy VAE, text metadata and empty latent", flush=True)
+
     class Tiny(torch.nn.Module):
         def __init__(self):
             super().__init__()
