@@ -1,6 +1,7 @@
 """One small native extension; no pip installs, model downloads or monkey patches."""
 import json
 import os
+import time
 from fractions import Fraction
 import av
 import torch
@@ -102,6 +103,7 @@ class DaSiWaSaveMP4(io.ComfyNode):
 
     @classmethod
     def execute(cls, images, fps, filename_prefix, crf, trim_last_frame):
+        started = time.monotonic()
         if images.ndim != 4 or len(images) < 1 or (trim_last_frame and len(images) < 2):
             raise ValueError("Expected a nonempty video (at least 2 frames when trimming)")
         if trim_last_frame:
@@ -127,7 +129,10 @@ class DaSiWaSaveMP4(io.ComfyNode):
                 stream.options = {"crf": str(crf), "preset": "veryfast"}
                 # Framewise conversion avoids a second full-video uint8 buffer.
                 for tensor in images:
-                    array = (tensor[..., :3].detach().clamp(0, 1) * 255).round().to(device="cpu", dtype=torch.uint8).numpy()
+                    # Only mutate the private clamp result, never a cached input.
+                    rgb = tensor[..., :3].detach().clamp(0, 1)
+                    array = rgb.mul_(255).round_().to(device="cpu", dtype=torch.uint8).numpy()
+                    del rgb
                     frame = av.VideoFrame.from_ndarray(array, format="rgb24")
                     for packet in stream.encode(frame):
                         container.mux(packet)
@@ -138,6 +143,8 @@ class DaSiWaSaveMP4(io.ComfyNode):
             if os.path.isfile(partial):
                 os.unlink(partial)
             raise
+        print(f"[dasiwa-post] MP4 {len(images)} frames {width}x{height} "
+              f"seconds={time.monotonic() - started:.3f}", flush=True)
         return io.NodeOutput(ui=ui.PreviewVideo([ui.SavedResult(name, subfolder, io.FolderType.output)]))
 
 

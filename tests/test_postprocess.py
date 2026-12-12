@@ -21,6 +21,17 @@ spec.loader.exec_module(post)
 
 
 class PostprocessTests(unittest.TestCase):
+    def test_postprocessing_only_reclaims_missing_headroom(self):
+        mm = mock.Mock()
+        mm.extra_reserved_memory.return_value = 200
+        mm.get_free_memory.side_effect = [400, 300, 299]
+        post.reserve_workspace(mm, "cuda:0", 100)
+        post.reserve_workspace(mm, "cuda:0", 100)
+        mm.free_memory.assert_not_called()
+        post.reserve_workspace(mm, "cuda:0", 100)
+        mm.free_memory.assert_called_once_with(300, "cuda:0")
+        mm.unload_all_models.assert_not_called()
+
     def test_loop_duration_with_and_without_rife(self):
         self.assertEqual(post.output_spec(81, 16, True, True), (160, 32))
         self.assertEqual(post.output_spec(81, 16, False, True), (80, 16))

@@ -27,6 +27,31 @@ def fetch_post_models(root):
         assert valid(path, asset), f"Postprocess weight validation failed: {asset['id']}"
 
 
+def verify_tiling(root):
+    """Compare both axes, partial edge tiles and repeated frames with pinned Comfy."""
+    import sys
+    app = Path(os.environ.get("COMFYUI_APP", "/opt/ComfyUI"))
+    sys.path[:0] = [str(app), str(app / "custom_nodes/DaSiWa-WAN")]
+    import torch
+    import comfy.utils
+    import postprocess
+    from spandrel import ModelLoader
+
+    path = root / "models/upscale_models" / postprocess.UPSCALE_NAME
+    model = ModelLoader().load_from_file(str(path)).eval()
+    rng = torch.Generator().manual_seed(44)
+    with torch.inference_mode():
+        for h, w in ((64, 64), (32, 513), (544, 80), (544, 544)):
+            plan = postprocess._SpanTiles(h, w, torch.device("cpu"))
+            for _ in range(2):
+                image = torch.rand((1, h, w, 3), generator=rng)
+                expected = comfy.utils.tiled_scale(image.movedim(-1, 1), model, tile_x=512, tile_y=512,
+                                                   overlap=32, upscale_amount=2)
+                actual = plan.frame(model, image)
+                assert torch.equal(expected.movedim(1, -1).clamp(0, 1), actual), (h, w)
+    print("SPAN PARITY OK: real weights, CPU float32, 8 frames with pinned Comfy tiling", flush=True)
+
+
 def verify_batch_route(root, port, api):
     import io
     import zipfile
@@ -87,6 +112,7 @@ def main():
         os.environ.update(PORT=str(port), LISTEN="127.0.0.1", COMFYUI_ARGS="--cpu", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2")
         prepare(root, root / "config")
         fetch_post_models(root)
+        verify_tiling(root)
         from mosaic_smoke import create_fixture
         create_fixture(root / "models/auto_mosaic")
         child = subprocess.Popen(comfy_command(root, root / "config"), cwd=os.environ.get("COMFYUI_APP", "/opt/ComfyUI"))

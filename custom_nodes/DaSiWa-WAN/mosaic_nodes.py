@@ -74,14 +74,12 @@ def _inference_device(requested):
     if not torch.cuda.is_available():
         return "cpu"
     from comfy import model_management
-    # This node executes only after WAN/upscale/RIFE, not alongside sampling.
-    model_management.unload_all_models()
-    model_management.soft_empty_cache()
     device = model_management.get_torch_device()
     if device.type != "cuda":
         return "cpu"
-    free, _total = torch.cuda.mem_get_info(device)
-    return str(device) if free >= 2 * 1024 ** 3 else "cpu"
+    from .postprocess import reserve_workspace
+    reserve_workspace(model_management, device, 2 * 1024 ** 3)
+    return str(device) if model_management.get_free_memory(device) >= 2 * 1024 ** 3 else "cpu"
 
 
 def _selected_class_ids(names, requested: str) -> list[int]:

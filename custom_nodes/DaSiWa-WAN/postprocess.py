@@ -36,11 +36,15 @@ def _check_images(images):
         raise ValueError("Expected nonempty RGB IMAGE [frames,height,width,3]")
 
 
-def _middle(model, a, b, device, dtype):
-    # Locals are released on return/exception, before a potential CPU retry.
+def reserve_workspace(mm, device, size):
+    """Keep resident weights when possible. Comfy counts reusable allocator blocks."""
+    target = size + mm.extra_reserved_memory()
+    if mm.get_free_memory(device) < target:
+        mm.free_memory(target, device)
+
+
+def _middle(model, a, b):
     import torch
-    a = a.unsqueeze(0).movedim(-1, 1).to(device=device, dtype=dtype)
-    b = b.unsqueeze(0).movedim(-1, 1).to(device=device, dtype=dtype)
     result = model(a, b, timestep=0.5, scale_list=[8, 4, 2, 1],
                    training=False, fastmode=True, ensemble=False)
     if not torch.isfinite(result).all():
@@ -59,59 +63,114 @@ def interpolate(images, enabled=True, source_fps=16.0, loop=True):
     from . import rife_arch
     path = verified_path("rife", RIFE_NAME)
     started = time.monotonic()
-    mm.unload_all_models()
-    mm.soft_empty_cache()
     device = mm.get_torch_device()
+    if device.type == "cuda":
+        h, w = images.shape[1:3]
+        pixels = math.ceil(h / 64) * math.ceil(w / 64) * 64 * 64
+        reserve_workspace(mm, device, max(2 * 1024**3, pixels * 2048))
     dtype = torch.float16 if device.type == "cuda" else torch.float32
     output = torch.empty((count, *images.shape[1:]), device="cpu", dtype=torch.float32)
     model = rife_arch.IFNet(arch_ver="4.7")  # 4.9 weights use the 4.7 architecture.
     model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
     model.eval()
     progress = ProgressBar(len(images) - 1)
-    cpu_retry = False
+    i = 0
+    retried_cuda = False
+    a = b = None
+    inputs = images.detach().movedim(-1, 1)
     try:
-        try:
-            model.to(device=device, dtype=dtype)
-        except torch.OutOfMemoryError:
-            if device.type != "cuda":
-                raise
-            cpu_retry = True
-        if cpu_retry:
-            device, dtype = torch.device("cpu"), torch.float32
-            model.to(device=device, dtype=dtype)
-            mm.soft_empty_cache()
-            print("[dasiwa-post] RIFE CUDA OOM: retrying on CPU (slower)", flush=True)
         with torch.inference_mode():
-            for i in range(len(images) - 1):
-                mm.throw_exception_if_processing_interrupted()
-                output[2 * i].copy_(images[i].detach().to(device="cpu", dtype=torch.float32))
-                retry = False
+            while i < len(images) - 1:
                 try:
-                    middle = _middle(model, images[i], images[i + 1], device, dtype)
-                except torch.OutOfMemoryError:
+                    model.to(device=device, dtype=dtype)
+                    a = inputs[i:i+1].to(device=device, dtype=dtype)
+                    while i < len(images) - 1:
+                        mm.throw_exception_if_processing_interrupted()
+                        b = inputs[i+1:i+2].to(device=device, dtype=dtype)
+                        output[2 * i].copy_(images[i])
+                        output[2 * i + 1].copy_(_middle(model, a, b))
+                        # The right frame is also the next pair's left frame.
+                        a = b
+                        i += 1
+                        progress.update(1)
+                    break
+                except Exception as exc:
                     if device.type != "cuda":
                         raise
-                    retry = True
-                if retry:
-                    # Exit the except block first: traceback can retain GPU tensors.
+                    mm.raise_non_oom(exc)
+                # Drop the traceback and retry only the unfinished pair.
+                a = b = None
+                rife_arch.backwarp_tenGrid.clear()
+                if not retried_cuda:
+                    retried_cuda = True
+                    mm.unload_all_models()
+                    mm.soft_empty_cache()
+                    print(f"[dasiwa-post] RIFE CUDA OOM at pair {i}: offload and retry on GPU", flush=True)
+                else:
                     device, dtype = torch.device("cpu"), torch.float32
-                    rife_arch.backwarp_tenGrid.clear()
                     model.to(device=device, dtype=dtype)
                     mm.soft_empty_cache()
                     print(f"[dasiwa-post] RIFE CUDA OOM at pair {i}: CPU retry (slower)", flush=True)
-                    middle = _middle(model, images[i], images[i + 1], device, dtype)
-                output[2 * i + 1].copy_(middle)
-                del middle
-                progress.update(1)
             if not loop:
-                output[-1].copy_(images[-1].detach().to(device="cpu", dtype=torch.float32))
+                output[-1].copy_(images[-1])
     finally:
         rife_arch.backwarp_tenGrid.clear()
-        del model
-        mm.soft_empty_cache()
+        del model, a, b
     print(f"[dasiwa-post] RIFE {len(images)}->{count} frames {fps:g}fps "
           f"device={device} seconds={time.monotonic() - started:.3f}", flush=True)
     return output, fps
+
+
+class _SpanTiles:
+    """Comfy's 512/32 tiling for the pinned 2x model, reused for one video only."""
+
+    def __init__(self, h, w, device):
+        import torch
+        self.device = device
+        self.tiles = []
+        if h <= 512 and w <= 512:
+            return
+        self.divisor = torch.zeros((1, 1, h * 2, w * 2), device=device, dtype=torch.float32)
+        ramp = torch.arange(1, 65, device=device, dtype=torch.float32) / 64
+        masks = {}
+        rows = range(0, h - 32, 480) if h > 512 else (0,)
+        cols = range(0, w - 32, 480) if w > 512 else (0,)
+        for y in rows:
+            for x in cols:
+                th, tw = min(512, h - y), min(512, w - x)
+                if (th, tw) not in masks:
+                    mask = torch.ones((1, 1, th * 2, tw * 2), device=device, dtype=torch.float32)
+                    for dim in (2, 3):
+                        if mask.size(dim) > 64:
+                            edge = ramp[:, None] if dim == 2 else ramp
+                            mask.narrow(dim, 0, 64).mul_(edge)
+                            mask.narrow(dim, -64, 64).mul_(edge.flip(0))
+                    masks[th, tw] = mask
+                src = (slice(y, y + th), slice(x, x + tw))
+                dst = (slice(y * 2, (y + th) * 2), slice(x * 2, (x + tw) * 2))
+                mask = masks[th, tw]
+                self.divisor[:, :, dst[0], dst[1]].add_(mask)
+                self.tiles.append((src, dst, mask))
+
+    def frame(self, model, image):
+        import torch
+        image = image.movedim(-1, 1).to(self.device)
+        if not self.tiles:
+            result = model(image.float())
+        else:
+            result = torch.zeros((1, 3, *self.divisor.shape[-2:]), device=self.device, dtype=torch.float32)
+            for (sy, sx), (dy, dx), mask in self.tiles:
+                tile = model(image[:, :, sy, sx].float())
+                result[:, :, dy, dx].add_(tile * mask)
+            result.div_(self.divisor)
+        return result.movedim(1, -1).clamp_(0, 1).contiguous()
+
+
+def _store_frame(dest, frame):
+    import torch
+    if frame.shape != dest.shape or not torch.isfinite(frame).all():
+        raise RuntimeError("Invalid SPAN output; refusing to save")
+    dest.copy_(frame.detach())
 
 
 def upscale(images, enabled=True):
@@ -124,27 +183,44 @@ def upscale(images, enabled=True):
         return images
     verified_path("upscale_models", UPSCALE_NAME)
     started = time.monotonic()
-    # Use pinned ComfyUI's V3 NodeOutput contract and native patcher/tiling/OOM retry.
     model = UpscaleModelLoader.execute(UPSCALE_NAME).result[0]
     if model.scale != 2:
         raise RuntimeError("Expected the pinned 2x SPAN model")
     n, h, w, c = images.shape
     output = torch.empty((n, h * 2, w * 2, c), device="cpu", dtype=torch.float32)
     progress = ProgressBar(n)
+    device = model.patcher.load_device
+    fast = images.dtype == torch.float32 and mm.intermediate_dtype() == torch.float32
+    plan = None
+    fast_frames = 0
     try:
         with torch.inference_mode():
             for i in range(n):
                 mm.throw_exception_if_processing_interrupted()
-                frame = ImageUpscaleWithModel.execute(model, images[i:i+1]).result[0]
-                if tuple(frame.shape) != (1, h * 2, w * 2, c) or not torch.isfinite(frame).all():
-                    raise RuntimeError("Invalid SPAN output; refusing to save")
-                output[i:i+1].copy_(frame.detach().to(device="cpu", dtype=torch.float32))
-                del frame
+                if fast:
+                    try:
+                        if plan is None:
+                            # Same Comfy memory estimate, plus space for on-device blending.
+                            required = 512 * 512 * 3 * 4 * 2 * 384 + h * w * 192
+                            mm.load_models_gpu([model.patcher], memory_required=required, force_full_load=True)
+                            plan = _SpanTiles(h, w, device)
+                        _store_frame(output[i:i+1], plan.frame(model, images[i:i+1]))
+                        fast_frames += 1
+                    except Exception as exc:
+                        if device.type != "cuda":
+                            raise
+                        mm.raise_non_oom(exc)
+                        fast = False
+                        plan = None
+                        print(f"[dasiwa-post] SPAN CUDA OOM at frame {i}: retry with Comfy tiling", flush=True)
+                if not fast:
+                    # Native 512 -> 256 -> 128 tile retry, without changing any earlier frames.
+                    _store_frame(output[i:i+1], ImageUpscaleWithModel.execute(model, images[i:i+1]).result[0])
                 progress.update(1)
     finally:
+        del plan
         mm.unload_model_and_clones(model.patcher)
         del model
-        mm.soft_empty_cache()
     print(f"[dasiwa-post] SPAN {n} frames {w}x{h}->{w*2}x{h*2} "
-          f"seconds={time.monotonic() - started:.3f}", flush=True)
+          f"device={device} fast_frames={fast_frames} seconds={time.monotonic() - started:.3f}", flush=True)
     return output

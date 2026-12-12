@@ -188,8 +188,8 @@ CFG 1ではnegativeは通常評価されません。`closed mouth, unchanged exp
 以前のwan-animate-runpodと同じ `rife49.pth` と `2xNomosUni_span_multijpg.safetensors` を使用。モデルの保存先・revision・サイズ・SHA256を固定し、起動時の並列ダウンロード対象に含めています。追加の環境変数は不要です。
 
 - 処理順: **VAE decode → RIFE x2（生成解像度）→ Loopのみ終端1枚除去 → SPAN x2 → 03のみモザイク → MP4**。
-- RIFEは1組ずつ推論、CUDAではFP16・ensemble OFF・コンパイルなし。終了時にGPUのRIFE重みとwarp gridを解放。CUDA OOMなら同じ組からCPU/FP32へ再試行し、ログに明記します（大幅に遅くなる可能性あり）。
-- SPANはComfyUI標準のモデル管理・タイル処理・OOM再試行を使い、1枚ずつ拡大してCPUへ戻します。4倍中間動画を作りません。
+- RIFEは1組ずつ推論、CUDAではFP16・ensemble OFF・コンパイルなし。前の組の右フレームを次の左に再利用します。CUDA OOM時はモデルを退避し、その組からGPU再試行。再度不足した場合のみCPU/FP32へ切り替えます。終了時にRIFE重みとwarp gridを解放します。
+- SPANは標準のFP32入力時、ComfyUIにモデルの配置を1動画につき1度依頼します。従来と同じ512pxタイル・重なり32pxの合成マスクを動画内で再利用し、GPUではタイルを合成した後で1枚ずつCPUへ戻します。CUDA OOM時はそのフレームからComfyUI標準のタイル縮小再試行へ戻します。
 - RIFEとSPANの`enabled`で個別にOFFにできます。**RIFEのFPS出力を保存ノードへ接続済み**なので、RIFE OFFなら保存も16 fpsへ戻ります。ノードのバイパスではなく、このスイッチを使ってください。
 - Loopの終端処理はRIFEノードだけが担当。モザイクとSave MP4の`trim_last_frame`は両方OFFにしてください。81→161→160枚、OFF時は81→80枚で、どちらも5秒です。入力画像を途中へ差し込む処理はありません。
 - 補間は動きの不連続感の改善候補ですが、生成済みの体の変形・誤った動作・ループの速度不一致を修復する保証はありません。SPANも元のディテールの完全復元を保証しません。
@@ -218,11 +218,13 @@ RIFEは前repoと同じ固定版の純PyTorchアーキテクチャのみ同梱�
 - 作者配布のFP8 mixed重みを`weight_dtype=default`で読み、再量子化しません。GGUF/Q4/NVFP4への変更なし。
 - 4ステップはこの蒸留モデルの推奨値。非蒸留モデルのステップを勝手に削ったものではありません。
 - PyTorch標準SDPA。SageAttention/TeaCache/FP8-fast/追加蒸留LoRA/`--fast`/torch.compileは既定で使いません。近似計算や初回コンパイルコストを避けます。
-- UMT5をCPU固定しません。ComfyUIの自動GPU管理とoffloadを使い、毎回キャッシュを捨てる処理もありません。
+- UMT5をCPU固定しません。RIFE・モザイク開始前の一律のモデル退避をやめ、作業領域と予約VRAMが不足するときだけComfyUIに空きを要求します。VRAM容量やLoRAの変更などにより、再ロードが必要な場合があります。
 - 全3本にRIFE x2 / SPAN x2、03のみその後にモザイク。音声生成はなし。保存はMP4、H.264 CRF18・veryfast。生成解像度/フレーム数を下げません。
 - VAEは通常decode。固定ComfyUIのOOM時tiled fallbackに任せます。タイル化は時間/画質特性が変わり得ます。
 
-**LTX→WANで画質が同一になる保証はありません。** ここでの方針は指定WANモデルに対して追加の画質低下策を入れないことです。GPU未接続のCIでは実生成の品質・速度は評価できません。
+連続生成の時間比較は、同じGPU・画像・prompt・LoRAで初回を除き、HIGHのseedだけを変えた数回の `Prompt executed in` を比較します。入力が完全に同じだとComfyUIが処理を省略します。後処理の内訳は `[dasiwa-post] RIFE`、`SPAN`、`MP4` の `seconds`。02の既定では `device=cuda`（RIFE、SPAN）と `fast_frames=160`（SPAN）が目安です。これらを差し引いた残りはモデル読み込み・サンプリング・VAE等の合計です。
+
+Dockerビルド時に実SPAN重みと固定版ComfyUIのタイル合成結果をCPUで画素単位に比較します。**GPU未接続のCIでは実生成の品質・速度は評価できません。**
 
 ## 自動モザイク（03専用）
 
@@ -235,7 +237,7 @@ RIFEは前repoと同じ固定版の純PyTorchアーキテクチャのみ同梱�
 - 対象は以前と同じ `pussy,penis,testicles`。`anus`、`nipples`、断面・透視クラスは既定対象外。輪郭の少量拡張があるので、隣接領域に重なる可能性までは排除しません。
 - JUSTは検出輪郭を少量広げる方式。WIDE/SAFEは余裕のある楕円も追加。画面固定のモザイク格子により、マスク移動でタイルが泳ぐのを抑えます。
 - RIFEでループ終端1枚を除いた後の160フレーム間で、最大3フレームの短い検出抜けを継ぎ目も含め補間。モザイクとSave MP4の `trim_last_frame` は**両方OFF**のままにしてください（二重削除防止）。
-- `device=auto` は生成モデルをoffloadして空きVRAMが2 GiB以上なら検出にGPUを利用。OOM時は当該フレームからCPUへ切り替え。検出を間引きません。次回生成のモデル再ロードと検出処理の時間は増え得ます。`cpu` はGPUを使わず、検出は遅くなる場合があります。
+- `device=auto` は再利用可能な空きVRAMが2 GiB以上なら検出にGPUを利用。OOM時は当該フレームからCPUへ切り替え。検出を間引きません。`cpu` はGPUを使わず、検出は遅くなる場合があります。
 - 処理失敗は生成エラーとして停止。未処理MP4へのフォールバック保存なし。ただし**検出ゼロは処理エラーではなく、その部分は未処理のまま**です。検出漏れ・誤検出があるので出力全体の目視確認は必要です。正確な範囲や完全な隠蔽は保証しません。
 
 検出器は [作者のAnime NSFW Detection v5.0](https://civitai.com/models/1313556?modelVersionId=2266294)（YOLO11s-seg）。作者の用途はアニメ画像で、実写・白黒漫画は適用範囲外。元ファイルはGit/GHCRへ再配布しません。
