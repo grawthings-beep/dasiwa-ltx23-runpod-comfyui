@@ -39,7 +39,9 @@ class DaSiWaLoraLow(DaSiWaLoraHigh):
 LoopFrames = io.Custom("DASIWAFRAMES")
 
 
-class DaSiWaRIFE2x(io.ComfyNode):
+# Comfy V3 caches RETURN_TYPES on each registered class. Keep the two
+# different output schemas as siblings under an unregistered base.
+class _RIFEBase(io.ComfyNode):
     deferred = False
 
     @classmethod
@@ -61,7 +63,11 @@ class DaSiWaRIFE2x(io.ComfyNode):
         return io.NodeOutput(frames, fps)
 
 
-class DaSiWaRIFEPlan(DaSiWaRIFE2x):
+class DaSiWaRIFE2x(_RIFEBase):
+    pass
+
+
+class DaSiWaRIFEPlan(_RIFEBase):
     deferred = True
 
 

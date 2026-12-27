@@ -76,6 +76,14 @@ def main():
     spec.loader.exec_module(pack)
     stack = pack.lora_stack
 
+    # Prompt validation reads RETURN_TYPES, not the /object_info response.
+    # Register legacy first, matching the extension's real load order.
+    pack.DaSiWaRIFE2x.GET_SCHEMA()
+    pack.DaSiWaRIFEPlan.GET_SCHEMA()
+    assert tuple(pack.DaSiWaRIFE2x.RETURN_TYPES) == ("IMAGE", "FLOAT")
+    assert tuple(pack.DaSiWaRIFEPlan.RETURN_TYPES) == ("DASIWAFRAMES", "FLOAT")
+    print("RIFE SCHEMA OK: independent legacy and deferred output types", flush=True)
+
     from comfy_extras.nodes_wan import WanFirstLastFrameToVideo
     start = torch.zeros(1, 64, 64, 3)
     end = torch.ones_like(start)
