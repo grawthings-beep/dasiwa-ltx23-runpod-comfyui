@@ -267,6 +267,44 @@
       "title": "06 · Decode · native OOM fallback"
     }
   },
+  "22": {
+    "class_type": "DaSiWaLoopBridge",
+    "inputs": {
+      "mode": "PRO",
+      "bridge_seed": 42,
+      "images": [
+        "13",
+        0
+      ],
+      "samples": [
+        "12",
+        0
+      ],
+      "high": [
+        "4",
+        0
+      ],
+      "low": [
+        "5",
+        0
+      ],
+      "vae": [
+        "9",
+        0
+      ],
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "8",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Loop Bridge · FAST / SMOOTH / PRO"
+    }
+  },
   "17": {
     "class_type": "DaSiWaRIFE2x",
     "inputs": {
@@ -274,7 +312,7 @@
       "source_fps": 16.0,
       "loop": true,
       "images": [
-        "13",
+        "22",
         0
       ]
     },

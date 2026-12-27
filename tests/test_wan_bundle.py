@@ -147,6 +147,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(api["14"]["inputs"]["images"], ["17", 0])
         self.assertEqual(api["14"]["inputs"]["fps"], ["17", 1])
 
+    def test_bridge_routes_both_loops_only(self):
+        self.assertNotIn("22", workflows.build(False)[1])
+        for ui, graph in (workflows.build(True), workflows.build_mosaic()):
+            self.assertEqual(graph["22"]["class_type"], "DaSiWaLoopBridge")
+            self.assertEqual(graph["22"]["inputs"], {
+                "mode": "PRO", "bridge_seed": 42, "images": ["13", 0], "samples": ["12", 0],
+                "high": ["4", 0], "low": ["5", 0], "vae": ["9", 0],
+                "positive": ["7", 0], "negative": ["8", 0]})
+            node = next(n for n in ui["nodes"] if n["id"] == 22)
+            self.assertEqual(node["widgets_values"], ["PRO", 42])
+            self.assertEqual(graph["17"]["inputs"]["images"], ["22", 0])
+            self.assertTrue(graph["17"]["inputs"]["loop"])
+            self.assertEqual(ui["last_node_id"], max(n["id"] for n in ui["nodes"]))
+
     def test_ui_links_and_nonoverlapping_cards(self):
         for ui, api in (workflows.build(False), workflows.build(True), workflows.build_mosaic()):
             by_id = {n["id"]: n for n in ui["nodes"]}

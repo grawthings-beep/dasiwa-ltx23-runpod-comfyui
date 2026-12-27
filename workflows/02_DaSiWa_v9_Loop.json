@@ -1,8 +1,8 @@
 {
   "id": "daa13305-249b-51dd-a052-9fcdb1e497ab",
-  "revision": 3,
-  "last_node_id": 21,
-  "last_link_id": 25,
+  "revision": 4,
+  "last_node_id": 22,
+  "last_link_id": 32,
   "nodes": [
     {
       "id": 1,
@@ -228,7 +228,8 @@
           "name": "MODEL",
           "type": "MODEL",
           "links": [
-            11
+            11,
+            27
           ]
         }
       ],
@@ -266,7 +267,8 @@
           "name": "MODEL",
           "type": "MODEL",
           "links": [
-            12
+            12,
+            28
           ]
         }
       ],
@@ -339,7 +341,8 @@
           "type": "CONDITIONING",
           "links": [
             6,
-            7
+            7,
+            30
           ]
         }
       ],
@@ -377,7 +380,8 @@
           "name": "CONDITIONING",
           "type": "CONDITIONING",
           "links": [
-            8
+            8,
+            31
           ]
         }
       ],
@@ -408,7 +412,8 @@
           "type": "VAE",
           "links": [
             9,
-            20
+            20,
+            29
           ]
         }
       ],
@@ -636,7 +641,8 @@
           "name": "LATENT",
           "type": "LATENT",
           "links": [
-            19
+            19,
+            26
           ]
         }
       ],
@@ -688,7 +694,7 @@
           "name": "IMAGE",
           "type": "IMAGE",
           "links": [
-            21
+            25
           ]
         }
       ],
@@ -698,11 +704,80 @@
       "widgets_values": []
     },
     {
+      "id": 22,
+      "type": "DaSiWaLoopBridge",
+      "title": "Loop Bridge · FAST / SMOOTH / PRO",
+      "pos": [
+        1560,
+        1700
+      ],
+      "size": [
+        440,
+        290
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 25
+        },
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 26
+        },
+        {
+          "name": "high",
+          "type": "MODEL",
+          "link": 27
+        },
+        {
+          "name": "low",
+          "type": "MODEL",
+          "link": 28
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 29
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 30
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 31
+        }
+      ],
+      "outputs": [
+        {
+          "name": "to RIFE",
+          "type": "IMAGE",
+          "links": [
+            21
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "DaSiWaLoopBridge"
+      },
+      "widgets_values": [
+        "PRO",
+        42
+      ]
+    },
+    {
       "id": 17,
       "type": "DaSiWaRIFE2x",
       "title": "07 · RIFE 4.9 · 16 -> 32 FPS · loop trim",
       "pos": [
-        1560,
+        2060,
         1700
       ],
       "size": [
@@ -710,7 +785,7 @@
         220
       ],
       "flags": {},
-      "order": 16,
+      "order": 17,
       "mode": 0,
       "inputs": [
         {
@@ -724,7 +799,7 @@
           "name": "IMAGE",
           "type": "IMAGE",
           "links": [
-            25
+            32
           ]
         },
         {
@@ -749,7 +824,7 @@
       "type": "DaSiWaStreamMP4",
       "title": "08 · SPAN 2x + MP4 · 160 frames / 5s",
       "pos": [
-        2060,
+        2560,
         1700
       ],
       "size": [
@@ -757,13 +832,13 @@
         360
       ],
       "flags": {},
-      "order": 17,
+      "order": 18,
       "mode": 0,
       "inputs": [
         {
           "name": "images",
           "type": "IMAGE",
-          "link": 25
+          "link": 32
         },
         {
           "name": "fps",
@@ -798,11 +873,11 @@
         700
       ],
       "flags": {},
-      "order": 18,
+      "order": 19,
       "mode": 0,
       "properties": {},
       "widgets_values": [
-        "Start: upload an image, describe motion, then Run.\nGenerate: 720 x 960 / 81 frames / 16 FPS / 4 TOTAL steps (2 high + 2 low).\nFinish: RIFE 4.9 x2 -> SPAN x2 -> 1440 x 1920 / 32 FPS MP4.\nUse the RIFE and SPAN switches. RIFE OFF automatically saves at 16 FPS.\nDo NOT bypass the RIFE node or disconnect its FPS output; use enabled=false instead.\nNative checkpoint precision; do not force fp8_fast or add Lightning/LightX2V.\nThe same seed is kept for comparisons; change HIGH noise_seed for variation.\nCFG=1 does not evaluate a negative prompt. No audio. Postprocessing adds time/RAM.\nLoop: the image CONDITIONS both ends; no source image is pasted into the result.\nRIFE handles the final interval, then drops ONLY the endpoint: 160 frames / 32 FPS = 5s.\nKeep trim_last_frame OFF in BOTH the mosaic and MP4 saver.\nA seamless motion/velocity match is NOT guaranteed. Use cyclic motion and a fixed camera.\n\nOPTIONAL LoRA: choose a file, then enable that slot. HIGH/LOW lists are stage-filtered.\nAll 3 slots per stage start OFF / None; OFF does not load or patch any LoRA.\n1.0 is a neutral control default, NOT an author-recommended optimum.\nDo not reuse old strengths blindly. WAN 2.1 Low files are experimental transfers.\nNo LightX2V/Lightning: this checkpoint is already distilled.\nDownload profile: LORA_PROFILE=ondemand (default: fetch on first use), all (39 files), core (5), none (0).\nOther profiles and offline mode show installed catalogue files only."
+        "Start: upload an image, describe motion, then Run.\nGenerate: 720 x 960 / 81 frames / 16 FPS / 4 TOTAL steps (2 high + 2 low).\nFinish: RIFE 4.9 x2 -> SPAN x2 -> 1440 x 1920 / 32 FPS MP4.\nUse the RIFE and SPAN switches. RIFE OFF automatically saves at 16 FPS.\nDo NOT bypass the RIFE node or disconnect its FPS output; use enabled=false instead.\nNative checkpoint precision; do not force fp8_fast or add Lightning/LightX2V.\nThe same seed is kept for comparisons; change HIGH noise_seed for variation.\nCFG=1 does not evaluate a negative prompt. No audio. Postprocessing adds time/RAM.\nLoop: the image CONDITIONS both ends; no source image is pasted into the result.\nRIFE handles the final interval, then drops ONLY the endpoint: 160 frames / 32 FPS = 5s.\nKeep trim_last_frame OFF in BOTH the mosaic and MP4 saver.\nA seamless motion/velocity match is NOT guaranteed. Use cyclic motion and a fixed camera.\n\nLoop Bridge: keep RIFE loop ON even if interpolation is disabled.\nFAST = original FLF. SMOOTH = flow search + circular RIFE, no extra sampling.\nPRO = extra 33-frame WAN pass (9 + 16 + 8), then choose the smoother join.\nUse 4k+1 frames (PRO minimum 37, SMOOTH minimum 17), batch 1.\nChange bridge_seed to retry only the join if the base clip is cached.\n\nOPTIONAL LoRA: choose a file, then enable that slot. HIGH/LOW lists are stage-filtered.\nAll 3 slots per stage start OFF / None; OFF does not load or patch any LoRA.\n1.0 is a neutral control default, NOT an author-recommended optimum.\nDo not reuse old strengths blindly. WAN 2.1 Low files are experimental transfers.\nNo LightX2V/Lightning: this checkpoint is already distilled.\nDownload profile: LORA_PROFILE=ondemand (default: fetch on first use), all (39 files), core (5), none (0).\nOther profiles and offline mode show installed catalogue files only."
       ],
       "title": "READ ME · Quality / speed / loop boundaries"
     }
@@ -970,7 +1045,7 @@
     ],
     [
       21,
-      13,
+      22,
       0,
       17,
       0,
@@ -1002,6 +1077,62 @@
     ],
     [
       25,
+      13,
+      0,
+      22,
+      0,
+      "IMAGE"
+    ],
+    [
+      26,
+      12,
+      0,
+      22,
+      1,
+      "LATENT"
+    ],
+    [
+      27,
+      4,
+      0,
+      22,
+      2,
+      "MODEL"
+    ],
+    [
+      28,
+      5,
+      0,
+      22,
+      3,
+      "MODEL"
+    ],
+    [
+      29,
+      9,
+      0,
+      22,
+      4,
+      "VAE"
+    ],
+    [
+      30,
+      7,
+      0,
+      22,
+      5,
+      "CONDITIONING"
+    ],
+    [
+      31,
+      8,
+      0,
+      22,
+      6,
+      "CONDITIONING"
+    ],
+    [
+      32,
       17,
       0,
       14,

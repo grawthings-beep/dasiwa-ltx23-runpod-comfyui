@@ -59,7 +59,11 @@ class PostprocessTests(unittest.TestCase):
     def test_native_resolution_before_upscale_and_mosaic(self):
         for build in (lambda: workflows.build(False), lambda: workflows.build(True), workflows.build_mosaic):
             _, api = build()
-            self.assertEqual(api["17"]["inputs"]["images"], ["13", 0])
+            if api["17"]["inputs"]["loop"]:
+                self.assertEqual(api["17"]["inputs"]["images"], ["22", 0])
+                self.assertEqual(api["22"]["inputs"]["images"], ["13", 0])
+            else:
+                self.assertEqual(api["17"]["inputs"]["images"], ["13", 0])
             if "18" in api:
                 self.assertEqual(api["18"]["inputs"]["images"], ["17", 0])
             else:

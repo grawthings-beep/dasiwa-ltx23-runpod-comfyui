@@ -38,6 +38,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(two["11"], base["11"])
         self.assertEqual(one["10"], base["10"])
         self.assertEqual(one["17"], base["17"])
+        self.assertEqual(one["22"]["inputs"]["mode"], "FAST")
         self.assertEqual(one["21"], base["21"])
         self.assertEqual(one["14"]["inputs"]["upscale_2x"], base["14"]["inputs"]["upscale_2x"])
         self.assertTrue(one["19"]["inputs"]["enabled_1"])

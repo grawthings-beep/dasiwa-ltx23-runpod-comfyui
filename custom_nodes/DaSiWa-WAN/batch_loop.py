@@ -153,11 +153,13 @@ def loop_graph():
     graph = json.loads(template.read_text(encoding="utf-8"))
     expected = {"1": "LoadImage", "7": "CLIPTextEncode", "10": "DaSiWaLoopEncode",
                 "11": "KSamplerAdvanced", "14": "DaSiWaStreamMP4", "17": "DaSiWaRIFE2x",
-                "19": "DaSiWaLoraHigh", "20": "DaSiWaLoraLow"}
+                "19": "DaSiWaLoraHigh", "20": "DaSiWaLoraLow", "22": "DaSiWaLoopBridge"}
     if (any(graph.get(i, {}).get("class_type") != cls for i, cls in expected.items())
         or any("mosaic" in n["class_type"].lower() for n in graph.values())
         or graph["10"]["inputs"]["batch_size"] != 1 or graph["17"]["inputs"]["loop"] is not True):
         raise ValueError("Fixed single-image, non-mosaic Loop API workflow is incompatible")
+    # Existing ZIP jobs did not request a second WAN pass per item.
+    graph["22"]["inputs"]["mode"] = "FAST"
     return graph
 
 

@@ -8,6 +8,54 @@ import types
 from unittest import mock
 
 
+def verify_bridge(pack, pos, neg):
+    """Use the image's actual WAN node, mask reshaping and decode wrapper, not WAN weights."""
+    import nodes
+    import torch
+    from comfy.sampler_helpers import prepare_mask
+
+    clip = (torch.arange(81).float() / 81).reshape(-1, 1, 1, 1).expand(-1, 64, 64, 3)
+    groups = torch.arange(21).reshape(1, 1, 21, 1, 1).expand(1, 16, 21, 8, 8).float()
+    expected = torch.tensor([0, 0, 0, 1, 1, 1, 1, 0, 0], dtype=torch.float32)
+
+    def encode(images):
+        assert torch.equal(images[:9], clip[64:73]) and torch.equal(images[-8:], clip[9:17])
+        assert torch.all(images[9:25] == .5)
+        return torch.full((1, 16, 9, 8, 8), -1.)
+
+    def sample(model, seed, steps, cfg, sampler, scheduler, positive, negative, latent, **options):
+        high = model == "high"
+        assert (seed, steps, cfg, sampler, scheduler) == (42, 4, 1., "euler", "simple")
+        assert options == dict(start_step=0 if high else 2, last_step=2 if high else 4,
+                               disable_noise=not high, force_full_denoise=not high)
+        for cond in (positive, negative):
+            mask = cond[0][1]["concat_mask"]
+            assert torch.equal(mask, expected[None, None, :, None, None].expand_as(mask))
+        data = latent["samples"]
+        m = prepare_mask(latent["noise_mask"], data.shape, torch.device("cpu"))
+        assert torch.equal(m, expected[None, None, :, None, None].expand_as(data))
+        assert data[0, 0, :, 0, 0].tolist() == [-1, 17, 18, *([0 if high else 100]*4), 3, 4]
+        return ({"samples": torch.full_like(data, 100. if high else 200.)},)
+
+    def decode(data):
+        assert data[0, 0, :, 0, 0].tolist() == [-1, 17, 18, 200, 200, 200, 200, 3, 4]
+        return torch.cat((clip[64:80], clip[:17]))[None]
+
+    vae = types.SimpleNamespace(latent_channels=16, spacial_compression_encode=lambda: 8,
+                                encode=encode, decode=decode)
+    with mock.patch.object(nodes, "common_ksampler", side_effect=sample) as sampler:
+        for mode in ("FAST", "SMOOTH", "PRO"):
+            out = pack.DaSiWaLoopBridge.execute(clip, {"samples": groups}, "high", "low", vae,
+                                                 pos, neg, mode, 42).result[0]
+            assert out.shape == clip.shape
+            assert sampler.call_count == (2 if mode == "PRO" else 0)
+            if mode == "FAST":
+                assert out is clip
+            else:
+                assert torch.equal(out[-1], out[0])
+    print("BRIDGE SMOKE OK: real FLF 9+16+8, handoff and masks; simulated HIGH/LOW, three modes", flush=True)
+
+
 def main():
     app = Path(os.environ.get("COMFYUI_APP", "/opt/ComfyUI"))
     sys.path.insert(0, str(app))
@@ -43,6 +91,7 @@ def main():
         for key in ("concat_latent_image", "concat_mask"):
             assert torch.equal(actual[0][1][key], ref[0][1][key])
     print("LOOP PARITY OK: native WAN masks, inputs to dummy VAE, text metadata and empty latent", flush=True)
+    verify_bridge(pack, pos, neg)
 
     class Tiny(torch.nn.Module):
         def __init__(self):

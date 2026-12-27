@@ -66,23 +66,32 @@ def build(loop=False, *, mosaic=False):
         values = {"add_noise": noise, "noise_seed": 123456789, "steps": 4, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "start_at_step": start, "end_at_step": end, "return_with_leftover_noise": leftover}
         add(i, "KSamplerAdvanced", title, [x, 650], [440, 390], values, [("LATENT", "LATENT")], [noise, 123456789, "fixed", 4, 1.0, "euler", "simple", start, end, leftover], {"model": "MODEL", "positive": "CONDITIONING", "negative": "CONDITIONING", "latent_image": "LATENT"})
     add(13, "VAEDecode", "06 · Decode · native OOM fallback", [1560, 1120], [440, 90], {}, [("IMAGE", "IMAGE")], [], {"samples": "LATENT", "vae": "VAE"})
-    add(17, "DaSiWaRIFE2x", "07 · RIFE 4.9 · 16 -> 32 FPS" + (" · loop trim" if loop else ""), [1560, 1300], [440, 220], {"enabled": True, "source_fps": 16.0, "loop": loop}, [("IMAGE", "IMAGE"), ("output_fps", "FLOAT")], [True, 16.0, loop], {"images": "IMAGE"})
+    if loop:
+        add(22, "DaSiWaLoopBridge", "Loop Bridge · FAST / SMOOTH / PRO", [1560, 1300], [440, 290],
+            {"mode": "PRO", "bridge_seed": 42}, [("to RIFE", "IMAGE")], ["PRO", 42],
+            {"images": "IMAGE", "samples": "LATENT", "high": "MODEL", "low": "MODEL",
+             "vae": "VAE", "positive": "CONDITIONING", "negative": "CONDITIONING"})
+    offset = 500 if loop else 0
+    add(17, "DaSiWaRIFE2x", "07 · RIFE 4.9 · 16 -> 32 FPS" + (" · loop trim" if loop else ""), [1560 + offset, 1300], [440, 220], {"enabled": True, "source_fps": 16.0, "loop": loop}, [("IMAGE", "IMAGE"), ("output_fps", "FLOAT")], [True, 16.0, loop], {"images": "IMAGE"})
     if not stream:
-        add(18, "DaSiWaUpscale2x", "08 · 2x NomosUni SPAN · 1440 x 1920", [2060, 1300], [440, 150], {"enabled": True}, [("IMAGE", "IMAGE")], [True], {"images": "IMAGE"})
+        add(18, "DaSiWaUpscale2x", "08 · 2x NomosUni SPAN · 1440 x 1920", [2060 + offset, 1300], [440, 150], {"enabled": True}, [("IMAGE", "IMAGE")], [True], {"images": "IMAGE"})
     prefix = "DaSiWa/loop" if loop else "DaSiWa/i2v"
     if stream:
-        add(14, "DaSiWaStreamMP4", "08 · SPAN 2x + MP4 · 160 frames / 5s", [2060, 1300], [440, 360],
+        add(14, "DaSiWaStreamMP4", "08 · SPAN 2x + MP4 · 160 frames / 5s", [2060 + offset, 1300], [440, 360],
             {"fps": 32.0, "filename_prefix": prefix, "crf": 18, "trim_last_frame": False, "upscale_2x": True},
             [], [32.0, prefix, 18, False, True], {"images": "IMAGE", "fps": "FLOAT"})
     else:
-        add(14, "DaSiWaSaveMP4", "09 · Save MP4 · " + ("160 frames = 5 seconds" if loop else "161 frames / 32 FPS"), [2560, 1300], [440, 360], {"fps": 32.0, "filename_prefix": prefix, "crf": 18, "trim_last_frame": False}, [], [32.0, prefix, 18, False], {"images": "IMAGE", "fps": "FLOAT"})
+        add(14, "DaSiWaSaveMP4", "09 · Save MP4 · " + ("160 frames = 5 seconds" if loop else "161 frames / 32 FPS"), [2560 + offset, 1300], [440, 360], {"fps": 32.0, "filename_prefix": prefix, "crf": 18, "trim_last_frame": False}, [], [32.0, prefix, 18, False], {"images": "IMAGE", "fps": "FLOAT"})
     canvas[-1]["inputs"][1]["widget"] = {"name": "fps"}
     c = 21 if loop else 10
-    for a, slot, b, name in [(2,0,19,"model"),(3,0,20,"model"),(19,0,4,"model"),(20,0,5,"model"),(6,0,7,"clip"),(7,0,8,"conditioning"),(7,0,c,"positive"),(8,0,c,"negative"),(9,0,10,"vae"),(1,0,10,"start_image"),(4,0,11,"model"),(5,0,12,"model"),(c,0,11,"positive"),(c,1,11,"negative"),(10,1 if loop else 2,11,"latent_image"),(c,0,12,"positive"),(c,1,12,"negative"),(11,0,12,"latent_image"),(12,0,13,"samples"),(9,0,13,"vae"),(13,0,17,"images"),(17,1,14,"fps")]:
+    for a, slot, b, name in [(2,0,19,"model"),(3,0,20,"model"),(19,0,4,"model"),(20,0,5,"model"),(6,0,7,"clip"),(7,0,8,"conditioning"),(7,0,c,"positive"),(8,0,c,"negative"),(9,0,10,"vae"),(1,0,10,"start_image"),(4,0,11,"model"),(5,0,12,"model"),(c,0,11,"positive"),(c,1,11,"negative"),(10,1 if loop else 2,11,"latent_image"),(c,0,12,"positive"),(c,1,12,"negative"),(11,0,12,"latent_image"),(12,0,13,"samples"),(9,0,13,"vae"),(22 if loop else 13,0,17,"images"),(17,1,14,"fps")]:
         link(a, slot, b, name)
     if loop:
         link(1, 0, 10, "end_image")
         link(10, 0, 21, "features")
+        for origin, name in ((13, "images"), (12, "samples"), (4, "high"), (5, "low"),
+                             (9, "vae"), (7, "positive"), (8, "negative")):
+            link(origin, 0, 22, name)
     if stream:
         link(17, 0, 14, "images")
     else:
@@ -91,6 +100,11 @@ def build(loop=False, *, mosaic=False):
     note = "Start: upload an image, describe motion, then Run.\nGenerate: 720 x 960 / 81 frames / 16 FPS / 4 TOTAL steps (2 high + 2 low).\nFinish: RIFE 4.9 x2 -> SPAN x2 -> 1440 x 1920 / 32 FPS MP4.\nUse the RIFE and SPAN switches. RIFE OFF automatically saves at 16 FPS.\nDo NOT bypass the RIFE node or disconnect its FPS output; use enabled=false instead.\nNative checkpoint precision; do not force fp8_fast or add Lightning/LightX2V.\nThe same seed is kept for comparisons; change HIGH noise_seed for variation.\nCFG=1 does not evaluate a negative prompt. No audio. Postprocessing adds time/RAM."
     if loop:
         note += "\nLoop: the image CONDITIONS both ends; no source image is pasted into the result.\nRIFE handles the final interval, then drops ONLY the endpoint: 160 frames / 32 FPS = 5s.\nKeep trim_last_frame OFF in BOTH the mosaic and MP4 saver.\nA seamless motion/velocity match is NOT guaranteed. Use cyclic motion and a fixed camera."
+        note += ("\n\nLoop Bridge: keep RIFE loop ON even if interpolation is disabled."
+                 "\nFAST = original FLF. SMOOTH = flow search + circular RIFE, no extra sampling."
+                 "\nPRO = extra 33-frame WAN pass (9 + 16 + 8), then choose the smoother join."
+                 "\nUse 4k+1 frames (PRO minimum 37, SMOOTH minimum 17), batch 1."
+                 "\nChange bridge_seed to retry only the join if the base clip is cached.")
     loras = json.loads((ROOT / "config/loras.json").read_text(encoding="utf-8"))["assets"]
     core_count = sum(a["profile"] == "core" for a in loras)
     note += f"\n\nOPTIONAL LoRA: choose a file, then enable that slot. HIGH/LOW lists are stage-filtered.\nAll 3 slots per stage start OFF / None; OFF does not load or patch any LoRA.\n1.0 is a neutral control default, NOT an author-recommended optimum.\nDo not reuse old strengths blindly. WAN 2.1 Low files are experimental transfers.\nNo LightX2V/Lightning: this checkpoint is already distilled.\nDownload profile: LORA_PROFILE=ondemand (default: fetch on first use), all ({len(loras)} files), core ({core_count}), none (0).\nOther profiles and offline mode show installed catalogue files only."
@@ -102,7 +116,7 @@ def build(loop=False, *, mosaic=False):
         if node["id"] == 15:
             node["size"][1] = 700
     # Unconnected optional sockets are absent from the API, not empty strings.
-    ui = {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, "grawthings/dasiwa/v9/" + str(loop))), "revision": 3, "last_node_id": 21 if loop else 20, "last_link_id": len(connections), "nodes": canvas, "links": connections, "groups": [], "config": {}, "extra": {"ds": {"scale": 0.4, "offset": [50, 50]}}, "version": 0.4}
+    ui = {"id": str(uuid.uuid5(uuid.NAMESPACE_URL, "grawthings/dasiwa/v9/" + str(loop))), "revision": 4 if loop else 3, "last_node_id": 22 if loop else 20, "last_link_id": len(connections), "nodes": canvas, "links": connections, "groups": [], "config": {}, "extra": {"ds": {"scale": 0.4, "offset": [50, 50]}}, "version": 0.4}
     return ui, graph
 
 
@@ -121,12 +135,12 @@ def build_mosaic():
     new_id = ui["last_link_id"] + 1
     ui["links"].append([new_id, 16, 0, 14, 0, "IMAGE"])
     ui["nodes"].append({"id": 16, "type": "DaSiWaAutoMosaic", "title": "09 · Auto Mosaic · JUST · output only",
-        "pos": [2560, 1700], "size": [440, 350], "flags": {}, "order": 18, "mode": 0,
+        "pos": [3060, 1700], "size": [440, 350], "flags": {}, "order": len(ui["nodes"]), "mode": 0,
         "inputs": [{"name": "images", "type": "IMAGE", "link": old_link[0]}],
         "outputs": [{"name": "mosaicked_images", "type": "IMAGE", "links": [new_id]}],
         "properties": {"Node name for S&R": "DaSiWaAutoMosaic"}, "widgets_values": list(settings.values())})
     saver = next(node for node in ui["nodes"] if node["id"] == 14)
-    saver.update(pos=[3060, 1700], title="10 · Save mosaicked MP4 · 160 frames / 5s", order=19)
+    saver.update(pos=[3560, 1700], title="10 · Save mosaicked MP4 · 160 frames / 5s", order=len(ui["nodes"]))
     saver["inputs"][0]["link"] = new_id
     saver["widgets_values"] = [32.0, "DaSiWa/loop_mosaic", 18, False]
     note = next(node for node in ui["nodes"] if node["id"] == 15)

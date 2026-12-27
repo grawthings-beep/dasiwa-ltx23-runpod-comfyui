@@ -79,6 +79,58 @@ class PostRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "encoder error"):
             video.encode(container, stream, self.data, True)
 
+    def test_loop_bridge_selection_and_rejection(self):
+        import math
+        seam = importlib.import_module("test_post_nodes.loop_seam")
+        # A textured square moves through its initial position at constant direction.
+        def frame(t):
+            x = 20 + round(13 * math.sin(t * math.pi / 40))
+            f = torch.zeros((48, 64, 3))
+            f[13:35, x:x+16] = .7
+            f[16:32:3, x+2:x+14] = .25
+            return f
+        good = torch.stack([frame(i) for i in range(81)])
+        base = good.clone()
+        for i in range(1, 8):
+            base[i] = frame(-i)  # same pose, reversed velocity
+        original = base.clone()
+        window = torch.cat((good[64:80], good[:17]))
+        loop, report = seam.close_loop(base, window)
+        self.assertIn("selected=bridge", report)
+        self.assertTrue(torch.equal(loop[17:64], original[17:64]))
+        self.assertTrue(torch.equal(loop[0], loop[-1]))
+        self.assertTrue(torch.equal(loop[1:8], good[1:8]))
+        self.assertTrue(torch.equal(base, original))
+        self.assertEqual(len(loop), 81)
+        ref, _ = seam.close_loop(base)
+        rejected, report = seam.close_loop(base, torch.ones_like(window))
+        self.assertIn("rejected=appearance", report)
+        self.assertTrue(torch.equal(rejected, ref))
+        frozen = window.clone()
+        frozen[9:25] = good[0]
+        _, report = seam.close_loop(base, frozen)
+        self.assertIn("rejected=freeze", report)
+        with self.assertRaisesRegex(ValueError, "shape"):
+            seam.close_loop(base, window[:-1])
+        with self.assertRaisesRegex(ValueError, "too short"):
+            seam.close_loop(base[:33], window)
+
+    def test_circular_rife_uses_actual_first_frame(self):
+        seam = importlib.import_module("test_post_nodes.loop_seam")
+        data = torch.zeros((81, 32, 32, 3))
+        data[79], data[80] = .1, .9
+        closed, _ = seam.close_loop(data)
+        self.assertEqual(closed[-1, 0, 0, 0].item(), 0)
+        self.mm.get_torch_device.return_value = torch.device("cpu")
+        arch = importlib.import_module("test_post_nodes.rife_arch")
+        net = mock.Mock(side_effect=lambda a, b, **kw: (a+b)/2)
+        with mock.patch.object(arch, "IFNet", return_value=net), mock.patch.object(torch, "load"):
+            for enabled in (True, False):
+                frames, fps = self.post.interpolate(closed, enabled, 16, True)
+                self.assertEqual((len(frames), fps), (160, 32) if enabled else (80, 16))
+                self.assertAlmostEqual(frames[-1, 0, 0, 0].item(), .05 if enabled else .1, places=4)
+        self.assertEqual(net.call_count, 80)
+
     def test_rife_reuses_frames_and_retries_failed_pair(self):
         arch = importlib.import_module("test_post_nodes.rife_arch")
         matrix_to = torch.Tensor.to

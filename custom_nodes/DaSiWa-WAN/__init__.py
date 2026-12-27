@@ -9,6 +9,7 @@ from comfy_api.latest import ComfyExtension, io, ui
 from .mosaic_nodes import WanAutoMosaicVideo, MODEL_FILENAME, DEFAULT_CLASSES, DEFAULT_BLOCK_SIZE
 from . import postprocess, lora_stack, stream_video
 from .loop_inputs import DaSiWaLoopEncode, DaSiWaLoopPrompt
+from .loop_bridge import DaSiWaLoopBridge
 
 
 class DaSiWaLoraHigh(io.ComfyNode):
@@ -159,7 +160,7 @@ class DaSiWaStreamMP4(DaSiWaSaveMP4):
 class DaSiWaExtension(ComfyExtension):
     async def get_node_list(self):
         return [DaSiWaSaveMP4, DaSiWaStreamMP4, DaSiWaAutoMosaic, DaSiWaRIFE2x, DaSiWaUpscale2x,
-                DaSiWaLoraHigh, DaSiWaLoraLow, DaSiWaLoopEncode, DaSiWaLoopPrompt]
+                DaSiWaLoraHigh, DaSiWaLoraLow, DaSiWaLoopEncode, DaSiWaLoopPrompt, DaSiWaLoopBridge]
 
 
 async def comfy_entrypoint():
