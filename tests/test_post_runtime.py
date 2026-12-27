@@ -15,6 +15,11 @@ except ImportError:
 @unittest.skipIf(torch is None, "requires PyTorch (runs in the Docker build)")
 class PostRuntimeTests(unittest.TestCase):
     def setUp(self):
+        # Load the native extension once outside patch.dict(sys.modules).
+        # Restoring the dict after each test otherwise reboots cv2's loader
+        # without restoring its native submodules on OpenCV 4.12.
+        import cv2  # noqa: F401
+
         package = types.ModuleType("test_post_nodes")
         root = Path(__file__).resolve().parents[1]
         if not (root / "custom_nodes").is_dir():
@@ -114,6 +119,26 @@ class PostRuntimeTests(unittest.TestCase):
             seam.close_loop(base, window[:-1])
         with self.assertRaisesRegex(ValueError, "too short"):
             seam.close_loop(base[:33], window)
+
+    def test_bridge_recognizes_corrected_fast_motion(self):
+        import math
+        seam = importlib.import_module("test_post_nodes.loop_seam")
+
+        def frame(t):
+            x = 42 + round(30 * math.sin(t * math.pi / 40))
+            f = torch.zeros((96, 128, 3))
+            f[24:72, x:x+35] = .75
+            f[32:64:5, x+3:x+30] = .2
+            return f
+
+        base = torch.stack([frame(-i if 0 < i < 8 else i) for i in range(81)])
+        bridge = torch.stack([frame(i) for i in range(-16, 17)])
+        loop, report = seam.close_loop(base, bridge)
+        self.assertIn("selected=bridge", report)
+        self.assertTrue(torch.equal(loop[7], bridge[23]))
+        bridge[23].fill_(1.)
+        _, report = seam.close_loop(base, bridge)
+        self.assertIn("rejected=appearance", report)
 
     def test_circular_rife_uses_actual_first_frame(self):
         seam = importlib.import_module("test_post_nodes.loop_seam")

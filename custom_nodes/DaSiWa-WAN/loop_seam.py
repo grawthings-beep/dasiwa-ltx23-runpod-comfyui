@@ -176,7 +176,13 @@ def _splice(body, bridge, fallback):
     r = _cut(old, new, original, generated, range(25, 31), False)
     # Don't introduce a new subject, a hard cut, or an unrelated shot.
     mismatch = [_distance(a, b) for a, b in zip(old, new)]
-    if max(mismatch[l-1:9] + mismatch[25:r+1]) > 24 or max(mismatch[9:25]) > 42:
+    # Keep both handoffs strict. Inside the synthesized gap, same-time RGB
+    # error alone confuses a newly corrected trajectory with an identity
+    # change. Accept a large move only if it closely matches a nearby actual
+    # pose (within 3 original frames). Never use that pose as output.
+    drift = any(mismatch[i] > 42 and min(_distance(new[i], frame) for frame in old[i-3:i+4]) > 18
+                for i in range(9, 25))
+    if max(mismatch[l-1:9] + mismatch[25:r+1]) > 24 or drift:
         return None, "rejected=appearance"
     # A frozen replacement can score perfectly on acceleration. Don't let it
     # win just by erasing a whole second of otherwise sustained movement.
