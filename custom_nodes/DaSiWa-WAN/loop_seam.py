@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from . import loop_rhythm as rhythm
+
 
 def _proxy(frame):
     h, w = frame.shape[:2]
@@ -161,7 +163,90 @@ def _shift(frame, flow, weight):
     return _warp(frame, _grid(h, w) + cv2.resize(flow, (w, h)) * scale * weight)
 
 
-def _splice(body, bridge, fallback):
+def _reference(body):
+    # Never let the defective seam set its own target. Bound both CPU work
+    # and proxy storage on longer clips. Edges span source indices [12,N-12).
+    start = max(12, (len(body)-96)//2)
+    if len(body) - 2*start < 12:
+        return None, None
+    frames = [_proxy(frame) for frame in body[start:len(body)-start+1]]
+    edges = _edges(frames)
+    motion = rhythm.vectors(edges)
+    changes = [_jerk(a, b) for a, b in zip(edges, edges[1:])]
+    profile = rhythm.detect(motion, changes)
+    return (profile, (start, frames, edges)) if profile else (None, None)
+
+
+def _window(body, patch):
+    return [_proxy(patch.get(i, body[i])) for i in range(-16, 17)]
+
+
+def _ratios(profile, edges):
+    speed, amplitude = profile.windows(rhythm.vectors(edges)).min(axis=0)
+    return f"speed={speed:.2f} amplitude={amplitude:.2f}"
+
+
+def _recover(body, old, original, profile, source):
+    """Last resort for a weak original AND no usable WAN bridge.
+
+    Match a continuous passage from this very shot to BOTH joins. No
+    playback reversal, repeated endpoint, retiming or new diffusion pass.
+    """
+    start, frames, interior = source
+    p = profile.period
+    # Scan on subsampled RGB. Rank each side independently for a given phase.
+    # Only the best few pairs need fresh optical flow across the joins.
+    candidates = []
+    small = np.stack([f[::4, ::4] for f in frames])
+    span = range(max(4, p-2), min(12, p+4)+1)
+    for mid in range(p, len(frames)-p):
+        cuts = []
+        for side in (-1, 1):
+            options = []
+            for size in span:
+                j = mid + side*size
+                if j < 1 or j+1 >= len(frames):
+                    continue
+                # Compare both position and movement immediately at the cut.
+                error = sum(_distance(small[j+k], old[16+side*size+k][::4, ::4])
+                            for k in (-1, 0, 1)) / 3
+                if error < 10:
+                    options.append((error, size))
+            cuts.append(sorted(options)[:2])
+        for a, left in cuts[0]:
+            for b, right in cuts[1]:
+                candidates.append((a+b, mid, left, right))
+
+    best = None
+    for mismatch, mid, left, right in sorted(candidates)[:10]:
+        l, r = 16-left, 16+right
+        take = frames[mid-left+1:mid+right]
+        # The weak interval can lack the excursion altogether. Compare with
+        # poses within one beat as well as the same instant, never relax cuts.
+        if any(_distance(old[i], y) > 20 and
+               min(_distance(x, y) for x in old[max(0, i-p):i+p+1]) > 10
+               for i, y in enumerate(take, l+1)):
+            continue
+        # Only two transitions changed; reuse all the other measured flows.
+        edges = (original[:l] + [_edge(old[l], take[0])]
+                 + interior[mid-left+1:mid+right-1]
+                 + [_edge(take[-1], old[r])] + original[r:])
+        # Guard the separate handoffs as well as the velocity across t=0.
+        joins = [_jerk(edges[i-1], edges[i]) for i in (l, l+1, r-1, r)]
+        if (max(joins) > 1.35 * profile.jerk_limit
+                or not profile.accepts(rhythm.vectors(edges))):
+            continue
+        score = mismatch + np.mean(joins) + .5 * max(joins)
+        if best is None or score < best[0]:
+            best = score, mid, left, right, edges
+    if best is None:
+        return None, "repair=unmatched"
+    _, mid, left, right, edges = best
+    patch = {i: body[start+mid+i] for i in range(1-left, right)}
+    return patch, f"source={start+mid} interval={1-left}:{right} {_ratios(profile, edges)}"
+
+
+def _splice(body, bridge, fallback, profile):
     import torch
     if bridge.shape != (33, *body.shape[1:]):
         raise ValueError("Unexpected WAN bridge shape (expected 33 frames at source resolution)")
@@ -193,7 +278,8 @@ def _splice(body, bridge, fallback):
     ref = old.copy()
     for i, frame in fallback.items():
         ref[16+i] = _proxy(frame)
-    baseline = _score(_edges(ref)) if fallback else _score(original)
+    ref_edges = _edges(ref) if fallback else original
+    baseline = _score(ref_edges)
     proposal = old[:l] + new[l:r] + old[r:]
     warped = proposal.copy()
     corrections = {}
@@ -204,14 +290,26 @@ def _splice(body, bridge, fallback):
                 j = i + k * step
                 corrections[j] = (flow, weight)
                 warped[j] = _shift(new[j], flow, weight)
-    score = _score(_edges(proposal))
+    edges = _edges(proposal)
+    score = _score(edges)
     if corrections:
-        adjusted = _score(_edges(warped))
-        if adjusted < score:
-            score = adjusted
+        warped_edges = _edges(warped)
+        adjusted = _score(warped_edges)
+        if adjusted < score and (profile is None or profile.accepts(rhythm.vectors(warped_edges))):
+            score, edges = adjusted, warped_edges
         else:
             corrections.clear()
     report = f"cuts={l}:{r} score={baseline:.3f}->{score:.3f}"
+    if profile is not None:
+        report += f" bridge({_ratios(profile, edges)})"
+        if not profile.accepts(rhythm.vectors(edges)):
+            return None, f"rejected=rhythm {report}"
+        # A pause can look smoother to a jerk-only score. Allow normal
+        # acceleration at a real turnaround, but never excuse a hard cut.
+        if not profile.accepts(rhythm.vectors(ref_edges)):
+            baseline = max(baseline, 1.45 * profile.jerk_limit)
+        if max(_jerk(edges[i-1], edges[i]) for i in (l-1, l, r-1, r)) > 1.5 * profile.jerk_limit:
+            return None, f"rejected=join {report}"
     if score >= baseline:
         return None, f"rejected=motion {report}"
     patch = {}
@@ -230,15 +328,33 @@ def close_loop(images, bridge=None):
         raise ValueError("Loop too short for nonoverlapping motion context")
     body = images[:-1]
     patch, method = _smooth(body, images[-1])
-    detail = ""
+    profile, source = _reference(body)
+    detail = []
+    if profile is not None and patch:
+        if not profile.accepts(rhythm.vectors(_edges(_window(body, patch)))):
+            patch, method = {}, "circular"
+            detail.append("smooth_rejected=rhythm")
     if bridge is not None:
-        better, detail = _splice(body, bridge, patch)
+        better, reason = _splice(body, bridge, patch, profile)
+        detail.append(reason)
         if better is not None:
             method, patch = "bridge", better
+    if profile is not None:
+        detail.insert(0, f"period={profile.period} confidence={profile.confidence:.2f}")
+        if method == "circular":
+            window = _window(body, patch)
+            edges = _edges(window)
+            if not profile.accepts(rhythm.vectors(edges)):
+                repair, info = _recover(body, window, edges, profile, source)
+                detail.append(f"original({_ratios(profile, edges)}) {info}")
+                if repair is not None:
+                    method, patch = "cycle", repair
+    else:
+        detail.append("period=none")
     result = images.clone()
     for offset, frame in patch.items():
         result[offset % len(body)].copy_(frame)
     # RIFE(loop=True) uses this only as its last right-hand neighbour and
     # drops it once, even when interpolation is disabled.
     result[-1].copy_(result[0])
-    return result, f"selected={method} {detail}".strip()
+    return result, " ".join([f"selected={method}", *detail])

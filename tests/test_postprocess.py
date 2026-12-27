@@ -21,6 +21,31 @@ spec.loader.exec_module(post)
 
 
 class PostprocessTests(unittest.TestCase):
+    def test_signed_rhythm_guard(self):
+        import numpy as np
+        spec = importlib.util.spec_from_file_location("rhythm", ROOT / "custom_nodes/DaSiWa-WAN/loop_rhythm.py")
+        rhythm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rhythm)
+        t = np.arange(56)
+        def detect(v):
+            return rhythm.detect(v, np.ones(len(v)-1))
+
+        # Opposite velocities in two regions; speed alone suggests half the period.
+        for p in (4, 7, 8, 12):
+            x = np.cos(2*np.pi*t/p)
+            motion = np.column_stack((x, -x))
+            profile = detect(motion)
+            self.assertEqual(profile.period, p)
+            self.assertTrue(profile.accepts(motion[:32]))
+            self.assertFalse(profile.accepts(.3 * motion[:32]))
+        # Same average speed but small excursion; excessive speed on only one side.
+        jitter = np.tile([[.65, -.65], [-.65, .65]], (16, 1))
+        self.assertFalse(profile.accepts(jitter))
+        self.assertFalse(profile.accepts(np.concatenate((motion[:16], 3*motion[16:32]))))
+        for clip in (np.zeros((56, 2)), np.ones((56, 2)), motion[:10],
+                     np.random.default_rng(1).normal(size=(56, 2))):
+            self.assertIsNone(detect(clip))
+
     def test_postprocessing_only_reclaims_missing_headroom(self):
         mm = mock.Mock()
         mm.extra_reserved_memory.return_value = 200

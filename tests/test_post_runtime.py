@@ -140,6 +140,39 @@ class PostRuntimeTests(unittest.TestCase):
         _, report = seam.close_loop(base, bridge)
         self.assertIn("rejected=appearance", report)
 
+    def test_periodic_bridge_rejection_and_cycle_recovery(self):
+        import math
+        seam = importlib.import_module("test_post_nodes.loop_seam")
+
+        def frame(i, scale=1):
+            y = 18 + round(6 * scale * math.sin(i * math.pi / 4))
+            f = torch.zeros((64, 64, 3))
+            f[y:y+28, 12:52] = .7
+            f[y+3:y+25:4, 16:46] = .25
+            return f
+
+        good = torch.stack([frame(i) for i in range(81)])
+        slow = torch.stack([frame(i, .23 if min(i, 80-i) < 8 else 1) for i in range(81)])
+        def window(f):
+            return torch.cat((f[64:80], f[:17]))
+
+        unchanged, report = seam.close_loop(good, window(slow))
+        self.assertIn("period=8 ", report)
+        self.assertIn("rejected=rhythm", report)
+        self.assertTrue(torch.equal(unchanged, good))
+        fixed, report = seam.close_loop(slow, window(good))
+        self.assertIn("selected=bridge", report)
+        self.assertTrue(torch.equal(fixed, good))
+        fixed, report = seam.close_loop(slow, window(slow))
+        self.assertIn("selected=cycle", report)
+        self.assertTrue(torch.equal(fixed, good))
+        # Unrelated imagery at the two joins must not be overwritten.
+        changed = slow.clone()
+        changed[0:12] = changed[-12:] = 1.
+        fixed, report = seam.close_loop(changed)
+        self.assertIn("repair=unmatched", report)
+        self.assertTrue(torch.equal(fixed, changed))
+
     def test_circular_rife_uses_actual_first_frame(self):
         seam = importlib.import_module("test_post_nodes.loop_seam")
         data = torch.zeros((81, 32, 32, 3))

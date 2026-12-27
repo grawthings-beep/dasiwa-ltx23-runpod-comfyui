@@ -65,7 +65,7 @@ class DaSiWaLoopBridge(io.ComfyNode):
                     io.Model.Input("high"), io.Model.Input("low"), io.Vae.Input("vae"),
                     io.Conditioning.Input("positive"), io.Conditioning.Input("negative"),
                     io.Combo.Input("mode", options=["FAST", "SMOOTH", "PRO"], default="PRO",
-                                   tooltip="FAST: original FLF. SMOOTH: optical flow only. PRO: additional 33-frame WAN pass."),
+                                   tooltip="FAST: original FLF. SMOOTH: flow and automatic rhythm repair. PRO: also try a 33-frame WAN pass."),
                     io.Int.Input("bridge_seed", default=42, min=0, max=2147483647,
                                  tooltip="Change only this seed to retry PRO with a cached base video.")],
             outputs=[io.Image.Output(display_name="to RIFE (loop ON)")])
