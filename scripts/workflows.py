@@ -67,19 +67,24 @@ def build(loop=False, *, mosaic=False):
         add(i, "KSamplerAdvanced", title, [x, 650], [440, 390], values, [("LATENT", "LATENT")], [noise, 123456789, "fixed", 4, 1.0, "euler", "simple", start, end, leftover], {"model": "MODEL", "positive": "CONDITIONING", "negative": "CONDITIONING", "latent_image": "LATENT"})
     add(13, "VAEDecode", "06 · Decode · native OOM fallback", [1560, 1120], [440, 90], {}, [("IMAGE", "IMAGE")], [], {"samples": "LATENT", "vae": "VAE"})
     if loop:
-        add(22, "DaSiWaLoopBridge", "Loop Bridge · FAST / SMOOTH / PRO", [1560, 1300], [440, 290],
-            {"mode": "PRO", "bridge_seed": 42}, [("to RIFE", "IMAGE")], ["PRO", 42],
+        add(22, "DaSiWaLoopBridge", "Loop Bridge · AUTO / FAST / SMOOTH / PRO", [1560, 1300], [440, 290],
+            {"mode": "AUTO", "bridge_seed": 42}, [("to RIFE", "IMAGE")], ["AUTO", 42],
             {"images": "IMAGE", "samples": "LATENT", "high": "MODEL", "low": "MODEL",
              "vae": "VAE", "positive": "CONDITIONING", "negative": "CONDITIONING"})
     offset = 500 if loop else 0
-    add(17, "DaSiWaRIFE2x", "07 · RIFE 4.9 · 16 -> 32 FPS" + (" · loop trim" if loop else ""), [1560 + offset, 1300], [440, 220], {"enabled": True, "source_fps": 16.0, "loop": loop}, [("IMAGE", "IMAGE"), ("output_fps", "FLOAT")], [True, 16.0, loop], {"images": "IMAGE"})
+    frames = ("frames", "DASIWAFRAMES") if loop else ("IMAGE", "IMAGE")
+    add(17, "DaSiWaRIFEPlan" if loop else "DaSiWaRIFE2x",
+        "07 · RIFE 4.9 plan · 16 -> 32 FPS" if loop else "07 · RIFE 4.9 · 16 -> 32 FPS",
+        [1560 + offset, 1300], [440, 220], {"enabled": True, "source_fps": 16.0, "loop": loop},
+        [frames, ("output_fps", "FLOAT")], [True, 16.0, loop], {"images": "IMAGE"})
     if not stream:
-        add(18, "DaSiWaUpscale2x", "08 · 2x NomosUni SPAN · 1440 x 1920", [2060 + offset, 1300], [440, 150], {"enabled": True}, [("IMAGE", "IMAGE")], [True], {"images": "IMAGE"})
+        add(18, "DaSiWaLoopUpscale2x" if loop else "DaSiWaUpscale2x", "08 · 2x NomosUni SPAN · 1440 x 1920",
+            [2060 + offset, 1300], [440, 150], {"enabled": True}, [("IMAGE", "IMAGE")], [True], {"images": frames[1]})
     prefix = "DaSiWa/loop" if loop else "DaSiWa/i2v"
     if stream:
-        add(14, "DaSiWaStreamMP4", "08 · SPAN 2x + MP4 · 160 frames / 5s", [2060 + offset, 1300], [440, 360],
+        add(14, "DaSiWaLoopStreamMP4", "08 · SPAN 2x + MP4 · 160 frames / 5s", [2060 + offset, 1300], [440, 360],
             {"fps": 32.0, "filename_prefix": prefix, "crf": 18, "trim_last_frame": False, "upscale_2x": True},
-            [], [32.0, prefix, 18, False, True], {"images": "IMAGE", "fps": "FLOAT"})
+            [], [32.0, prefix, 18, False, True], {"images": frames[1], "fps": "FLOAT"})
     else:
         add(14, "DaSiWaSaveMP4", "09 · Save MP4 · " + ("160 frames = 5 seconds" if loop else "161 frames / 32 FPS"), [2560 + offset, 1300], [440, 360], {"fps": 32.0, "filename_prefix": prefix, "crf": 18, "trim_last_frame": False}, [], [32.0, prefix, 18, False], {"images": "IMAGE", "fps": "FLOAT"})
     canvas[-1]["inputs"][1]["widget"] = {"name": "fps"}
@@ -101,10 +106,12 @@ def build(loop=False, *, mosaic=False):
     if loop:
         note += "\nLoop: the image CONDITIONS both ends; no source image is pasted into the result.\nRIFE handles the final interval, then drops ONLY the endpoint: 160 frames / 32 FPS = 5s.\nKeep trim_last_frame OFF in BOTH the mosaic and MP4 saver.\nA seamless motion/velocity match is NOT guaranteed. Use cyclic motion and a fixed camera."
         note += ("\n\nLoop Bridge: keep RIFE loop ON even if interpolation is disabled."
+                 "\nAUTO (default) = use SMOOTH if motion and seam checks pass; otherwise try PRO."
                  "\nFAST = original FLF. SMOOTH = flow search + circular RIFE, no extra sampling."
                  "\nPRO = extra 33-frame WAN pass (9 + 16 + 8), then choose the smoother join."
-                 "\nUse 4k+1 frames (PRO minimum 37, SMOOTH minimum 17), batch 1."
-                 "\nChange bridge_seed to retry only the join if the base clip is cached.")
+                 "\nUse 4k+1 frames (AUTO/PRO minimum 37, SMOOTH minimum 17), batch 1."
+                 "\nChange bridge_seed in PRO to retry only the join if the base clip is cached."
+                 "\nRIFE runs inside the next SPAN or MP4 node. Use the switches; do not bypass either node.")
     loras = json.loads((ROOT / "config/loras.json").read_text(encoding="utf-8"))["assets"]
     core_count = sum(a["profile"] == "core" for a in loras)
     note += f"\n\nOPTIONAL LoRA: choose a file, then enable that slot. HIGH/LOW lists are stage-filtered.\nAll 3 slots per stage start OFF / None; OFF does not load or patch any LoRA.\n1.0 is a neutral control default, NOT an author-recommended optimum.\nDo not reuse old strengths blindly. WAN 2.1 Low files are experimental transfers.\nNo LightX2V/Lightning: this checkpoint is already distilled.\nDownload profile: LORA_PROFILE=ondemand (default: fetch on first use), all ({len(loras)} files), core ({core_count}), none (0).\nOther profiles and offline mode show installed catalogue files only."
@@ -162,7 +169,7 @@ def generate(check=False):
                     raise ValueError(f"Stale generated workflow: {path}")
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8")
+                path.write_text(content, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

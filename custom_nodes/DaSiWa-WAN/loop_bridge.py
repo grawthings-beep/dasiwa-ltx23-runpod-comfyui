@@ -32,8 +32,6 @@ def regenerate(images, samples, high, low, vae, positive, negative, seed):
     from comfy import model_management as mm
 
     n, h, w = len(images) - 1, *images.shape[1:3]
-    if n < 36 or n % 4 or h % 16 or w % 16:
-        raise ValueError("PRO requires at least 37 frames (4k+1) and width/height divisible by 16")
     # At N=80: guides 64..72 and 9..16. Replace 73..79 and 0..8, not
     # the guides themselves. Temporal overlap is available for two cut decisions.
     pos, neg, _ = WanFirstLastFrameToVideo.execute(
@@ -59,27 +57,31 @@ def regenerate(images, samples, high, low, vae, positive, negative, seed):
 class DaSiWaLoopBridge(io.ComfyNode):
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id=cls.__name__, display_name="Loop Bridge · FAST / SMOOTH / PRO",
+        return io.Schema(node_id=cls.__name__, display_name="Loop Bridge · AUTO / FAST / SMOOTH / PRO",
             category="DaSiWa/video",
             inputs=[io.Image.Input("images"), io.Latent.Input("samples"),
                     io.Model.Input("high"), io.Model.Input("low"), io.Vae.Input("vae"),
                     io.Conditioning.Input("positive"), io.Conditioning.Input("negative"),
-                    io.Combo.Input("mode", options=["FAST", "SMOOTH", "PRO"], default="PRO",
-                                   tooltip="FAST: original FLF. SMOOTH: flow and automatic rhythm repair. PRO: also try a 33-frame WAN pass."),
+                    io.Combo.Input("mode", options=["AUTO", "FAST", "SMOOTH", "PRO"], default="AUTO",
+                                   tooltip="AUTO: use SMOOTH if motion and joins pass checks; otherwise run PRO. FAST: original FLF. SMOOTH: flow and rhythm repair. PRO: always try a 33-frame WAN pass."),
                     io.Int.Input("bridge_seed", default=42, min=0, max=2147483647,
-                                 tooltip="Change only this seed to retry PRO with a cached base video.")],
+                                 tooltip="Only affects the extra WAN pass. Choose PRO to force a retry with a cached base video.")],
             outputs=[io.Image.Output(display_name="to RIFE (loop ON)")])
 
     @classmethod
     def execute(cls, images, samples, high, low, vae, positive, negative, mode, bridge_seed):
         if mode == "FAST":
             return io.NodeOutput(images)
-        if mode not in ("SMOOTH", "PRO") or images.ndim != 4 or images.shape[-1] != 3 or len(images) < 17:
-            raise ValueError("SMOOTH/PRO require a single RGB loop (17+ frames; PRO 37+)")
+        if mode not in ("AUTO", "SMOOTH", "PRO") or images.ndim != 4 or images.shape[-1] != 3 or len(images) < 17:
+            raise ValueError("AUTO/SMOOTH/PRO require a single RGB loop (17+ frames; AUTO/PRO 37+)")
+        if mode != "SMOOTH" and (len(images) < 37 or (len(images)-1) % 4 or any(d % 16 for d in images.shape[1:3])):
+            raise ValueError("AUTO/PRO require at least 37 frames (4k+1) and width/height divisible by 16")
         started = time.monotonic()
-        bridge = None
-        if mode == "PRO":
-            bridge = regenerate(images, samples, high, low, vae, positive, negative, bridge_seed)
-        frames, report = loop_seam.close_loop(images, bridge)
+
+        def resample():
+            return regenerate(images, samples, high, low, vae, positive, negative, bridge_seed)
+
+        frames, report = loop_seam.close_loop(images, resample() if mode == "PRO" else None,
+                                              auto_bridge=resample if mode == "AUTO" else None)
         print(f"[dasiwa-bridge] mode={mode} {report} seconds={time.monotonic()-started:.3f}", flush=True)
         return io.NodeOutput(frames)

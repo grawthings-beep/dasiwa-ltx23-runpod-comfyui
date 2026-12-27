@@ -36,6 +36,8 @@ COPY tests /opt/wan22/tests
 RUN python /opt/wan22/scripts/gpu_preflight.py --stack-only \
     && python -m unittest discover -s /opt/wan22/tests -p test_aria_download.py -v \
     && python -m unittest discover -s /opt/wan22/tests -p test_post_runtime.py -v \
+    && python -m unittest discover -s /opt/wan22/tests -p test_loop_auto.py -v \
+    && python -m unittest discover -s /opt/wan22/tests -p test_rife_cache.py -v \
     && python /opt/wan22/scripts/mosaic_smoke.py \
     && python /opt/wan22/scripts/lora_smoke.py \
     && python /opt/wan22/scripts/container_smoke.py

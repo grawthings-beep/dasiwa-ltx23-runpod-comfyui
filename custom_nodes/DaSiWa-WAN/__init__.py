@@ -36,31 +36,53 @@ class DaSiWaLoraLow(DaSiWaLoraHigh):
     stage = "low"
 
 
+LoopFrames = io.Custom("DASIWAFRAMES")
+
+
 class DaSiWaRIFE2x(io.ComfyNode):
+    deferred = False
+
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="DaSiWaRIFE2x", display_name="RIFE 4.9 · 2x / Loop Timing", category="DaSiWa/video",
+        first = LoopFrames.Output(display_name="frames") if cls.deferred else io.Image.Output()
+        label = "RIFE 4.9 · Loop Pipeline" if cls.deferred else "RIFE 4.9 · 2x / Loop Timing"
+        return io.Schema(node_id=cls.__name__, display_name=label, category="DaSiWa/video",
             inputs=[io.Image.Input("images"), io.Boolean.Input("enabled", default=True),
                     io.Float.Input("source_fps", default=16, min=1, max=60, step=1),
                     io.Boolean.Input("loop", default=True, tooltip="Remove ONE final generated endpoint AFTER interpolation. Keep trim disabled downstream.")],
-            outputs=[io.Image.Output(), io.Float.Output(display_name="output_fps")])
+            outputs=[first, io.Float.Output(display_name="output_fps")])
 
     @classmethod
     def execute(cls, images, enabled, source_fps, loop):
+        if cls.deferred:
+            plan = postprocess.RifePlan(images, enabled, source_fps, loop)
+            return io.NodeOutput(plan, plan.fps)
         frames, fps = postprocess.interpolate(images, enabled, source_fps, loop)
         return io.NodeOutput(frames, fps)
 
 
+class DaSiWaRIFEPlan(DaSiWaRIFE2x):
+    deferred = True
+
+
 class DaSiWaUpscale2x(io.ComfyNode):
+    deferred = False
+
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="DaSiWaUpscale2x", display_name="SPAN · 2x Framewise Upscale", category="DaSiWa/video",
-            inputs=[io.Image.Input("images"), io.Boolean.Input("enabled", default=True)],
+        source = LoopFrames if cls.deferred else io.Image
+        label = "SPAN · 2x Loop Pipeline" if cls.deferred else "SPAN · 2x Framewise Upscale"
+        return io.Schema(node_id=cls.__name__, display_name=label, category="DaSiWa/video",
+            inputs=[source.Input("images"), io.Boolean.Input("enabled", default=True)],
             outputs=[io.Image.Output()])
 
     @classmethod
     def execute(cls, images, enabled):
         return io.NodeOutput(postprocess.upscale(images, enabled))
+
+
+class DaSiWaLoopUpscale2x(DaSiWaUpscale2x):
+    deferred = True
 
 
 class DaSiWaAutoMosaic(io.ComfyNode):
@@ -94,12 +116,16 @@ class DaSiWaAutoMosaic(io.ComfyNode):
 
 class DaSiWaSaveMP4(io.ComfyNode):
     streaming = False
+    deferred = False
 
     @classmethod
     def define_schema(cls):
         label = "SPAN 2x + Save MP4 · Stream" if cls.streaming else "Save MP4 · DaSiWa"
+        if cls.deferred:
+            label = "SPAN 2x + Save MP4 · Loop Pipeline"
+        source = LoopFrames if cls.deferred else io.Image
         return io.Schema(node_id=cls.__name__, display_name=label, category="DaSiWa/video", is_output_node=True,
-            inputs=[io.Image.Input("images"), io.Float.Input("fps", default=16, min=1, max=120, step=1),
+            inputs=[source.Input("images"), io.Float.Input("fps", default=16, min=1, max=120, step=1),
                     io.String.Input("filename_prefix", default="DaSiWa/video"),
                     io.Int.Input("crf", default=18, min=0, max=51),
                     io.Boolean.Input("trim_last_frame", default=False, tooltip="Keep OFF for Loop: RIFE already removed the endpoint.")]
@@ -112,6 +138,8 @@ class DaSiWaSaveMP4(io.ComfyNode):
         if images.ndim != 4 or len(images) < 1 or (trim_last_frame and len(images) < 2):
             raise ValueError("Expected a nonempty video (at least 2 frames when trimming)")
         if trim_last_frame:
+            if cls.deferred:
+                images = postprocess.interpolate(images.images, images.enabled, images.source_fps, images.loop)[0]
             images = images[:-1]
         height, width = images.shape[1:3]
         if cls.streaming and upscale_2x:
@@ -149,6 +177,7 @@ class DaSiWaSaveMP4(io.ComfyNode):
                 os.unlink(partial)
             raise
         print(f"[dasiwa-post] MP4 {len(images)} frames {width}x{height} includes_span={cls.streaming and upscale_2x} "
+              f"includes_rife={isinstance(images, postprocess.RifePlan) and images.enabled} "
               f"seconds={time.monotonic() - started:.3f}", flush=True)
         return io.NodeOutput(ui=ui.PreviewVideo([ui.SavedResult(name, subfolder, io.FolderType.output)]))
 
@@ -157,9 +186,14 @@ class DaSiWaStreamMP4(DaSiWaSaveMP4):
     streaming = True
 
 
+class DaSiWaLoopStreamMP4(DaSiWaStreamMP4):
+    deferred = True
+
+
 class DaSiWaExtension(ComfyExtension):
     async def get_node_list(self):
         return [DaSiWaSaveMP4, DaSiWaStreamMP4, DaSiWaAutoMosaic, DaSiWaRIFE2x, DaSiWaUpscale2x,
+                DaSiWaRIFEPlan, DaSiWaLoopUpscale2x, DaSiWaLoopStreamMP4,
                 DaSiWaLoraHigh, DaSiWaLoraLow, DaSiWaLoopEncode, DaSiWaLoopPrompt, DaSiWaLoopBridge]
 
 

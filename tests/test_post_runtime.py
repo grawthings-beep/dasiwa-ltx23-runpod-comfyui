@@ -45,6 +45,7 @@ class PostRuntimeTests(unittest.TestCase):
         self.data = torch.arange(4, dtype=torch.float32).reshape(4, 1, 1, 1).expand(-1, 3, 5, 3) / 4
 
     def test_span_retry_only_remaining_frames(self):
+        self.mm.get_free_memory.return_value = 5 * 1024**3  # single-frame budget
         model = mock.Mock(scale=2)
         self.native.UpscaleModelLoader.execute.return_value.result = [model]
         model.patcher.load_device = self.mm.get_torch_device()
@@ -211,6 +212,41 @@ class PostRuntimeTests(unittest.TestCase):
                 frames, fps = self.post.interpolate(self.data)
             self.assertEqual(calls, expected_calls)
             self.assertEqual(len(transfers), uploads)
-            self.assertEqual(self.mm.unload_all_models.call_count, int(failures > 0))
+            self.mm.unload_all_models.assert_not_called()
+            self.assertEqual(self.mm.free_memory.call_count, int(failures > 0))
             self.assertEqual(fps, 32)
             self.assertTrue(torch.equal(frames[:, 0, 0, 0], torch.arange(6) / 8))
+
+    def test_span_tiled_batch_matches_single_frames(self):
+        tiles = self.post._SpanTiles(48, 544, torch.device("cpu"))
+        nearest = torch.nn.Upsample(scale_factor=2, mode="nearest")
+        images = torch.rand(4, 48, 544, 3)
+        expected = torch.cat([tiles.frame(nearest, frame[None]) for frame in images])
+        self.assertTrue(torch.equal(tiles.frame(nearest, images), expected))
+        self.assertTrue(torch.equal(tiles.frame(nearest, images[:2]), expected[:2]))
+
+    def test_pipeline_batch_retry_order(self):
+        arch = importlib.import_module("test_post_nodes.rife_arch")
+        model = mock.Mock(scale=2)
+        model.patcher.load_device = self.mm.get_torch_device()
+        self.mm.get_free_memory.return_value = 16 * 1024**3
+        self.native.UpscaleModelLoader.execute.return_value.result = [model]
+        net = mock.Mock(side_effect=lambda a, b, **kw: (a+b)/2)
+        sizes, saved = [], []
+        def run(plan, model, frames, h, w):
+            sizes.append(len(frames))
+            if len(frames) > 1:
+                raise torch.OutOfMemoryError()
+            return torch.stack(frames).repeat_interleave(2, 1).repeat_interleave(2, 2)
+        real_to = torch.Tensor.to
+        def fake_cuda(tensor, *args, **kw):
+            return tensor if getattr(kw.get("device"), "type", "") == "cuda" else real_to(tensor, *args, **kw)
+        with mock.patch.object(arch, "IFNet", return_value=net), mock.patch.object(torch, "load"), \
+             mock.patch.object(torch.Tensor, "to", fake_cuda), mock.patch.object(self.post, "_span_batch", run):
+            plan = self.post.RifePlan(self.data, True, 16, True)
+            self.post.upscale(plan, emit=saved.append)
+        self.assertEqual(sizes, [4, 2] + [1]*6)
+        self.assertEqual(net.call_count, 3)
+        self.assertTrue(torch.equal(torch.stack(saved)[:, 0, 0, 0], torch.arange(6) / 8))
+        self.mm.unload_all_models.assert_not_called()
+        self.mm.unload_model_and_clones.assert_called_once_with(model.patcher)

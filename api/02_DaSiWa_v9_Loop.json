@@ -270,7 +270,7 @@
   "22": {
     "class_type": "DaSiWaLoopBridge",
     "inputs": {
-      "mode": "PRO",
+      "mode": "AUTO",
       "bridge_seed": 42,
       "images": [
         "13",
@@ -302,11 +302,11 @@
       ]
     },
     "_meta": {
-      "title": "Loop Bridge · FAST / SMOOTH / PRO"
+      "title": "Loop Bridge · AUTO / FAST / SMOOTH / PRO"
     }
   },
   "17": {
-    "class_type": "DaSiWaRIFE2x",
+    "class_type": "DaSiWaRIFEPlan",
     "inputs": {
       "enabled": true,
       "source_fps": 16.0,
@@ -317,11 +317,11 @@
       ]
     },
     "_meta": {
-      "title": "07 · RIFE 4.9 · 16 -> 32 FPS · loop trim"
+      "title": "07 · RIFE 4.9 plan · 16 -> 32 FPS"
     }
   },
   "14": {
-    "class_type": "DaSiWaStreamMP4",
+    "class_type": "DaSiWaLoopStreamMP4",
     "inputs": {
       "fps": [
         "17",

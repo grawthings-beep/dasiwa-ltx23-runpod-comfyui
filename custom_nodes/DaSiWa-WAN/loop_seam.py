@@ -322,9 +322,43 @@ def _splice(body, bridge, fallback, profile):
     return patch, report
 
 
-def close_loop(images, bridge=None):
+def _auto_reason(profile, source, body, patch):
+    """Return a reason to pay for another WAN pass. Uncertain is not a pass."""
+    if profile is None or profile.confidence < .70:
+        return "uncertain_period"
+    edges = _edges(_window(body, patch))
+    motion = rhythm.vectors(edges)
+    ratios = profile.windows(motion)
+    if (ratios < .75).any() or (ratios > 1.35).any() or not profile.accepts(motion):
+        return "rhythm"
+
+    # Check the wrap itself and BOTH ends of any repair (including a cycle
+    # copied from the middle). A period average can hide a bad single cut.
+    center = len(edges) // 2
+    lo = center + min(-profile.period, min(patch, default=0)-1)
+    hi = center + max(profile.period, max(patch, default=0))
+    if max(_jerk(edges[i-1], edges[i]) for i in range(lo, hi+2)) > 1.20 * profile.jerk_limit:
+        return "join"
+    limit = np.percentile([error for _, error in source[2]], 95)
+    if max(error for _, error in edges[lo:hi+1]) > 1.25 * limit + .5:
+        return "appearance"
+    return None
+
+
+def _try_cycle(body, profile, source):
+    window = _window(body, {})
+    edges = _edges(window)
+    if profile.accepts(rhythm.vectors(edges)):
+        return None, ""
+    repair, info = _recover(body, window, edges, profile, source)
+    return repair, f"original({_ratios(profile, edges)}) {info}"
+
+
+def close_loop(images, bridge=None, *, auto_bridge=None):
     """Return N unique time slots and one temporary RIFE endpoint, never N+1 saved frames."""
-    if len(images) < 17 or (bridge is not None and len(images) < 37):
+    if bridge is not None and auto_bridge is not None:
+        raise ValueError("Provide either a generated bridge or a lazy AUTO callback, not both")
+    if len(images) < 17 or ((bridge is not None or auto_bridge is not None) and len(images) < 37):
         raise ValueError("Loop too short for nonoverlapping motion context")
     body = images[:-1]
     patch, method = _smooth(body, images[-1])
@@ -334,21 +368,34 @@ def close_loop(images, bridge=None):
         if not profile.accepts(rhythm.vectors(_edges(_window(body, patch)))):
             patch, method = {}, "circular"
             detail.append("smooth_rejected=rhythm")
+    # Run the inexpensive cycle repair before sampling only in AUTO. Keep
+    # the original fallback for _splice so that a failed gate matches PRO.
+    fallback = patch
+    cycle_info = ""
+    if auto_bridge is not None:
+        if profile and method == "circular":
+            repair, cycle_info = _try_cycle(body, profile, source)
+            if repair is not None:
+                method, patch = "cycle", repair
+        reason = _auto_reason(profile, source, body, patch)
+        if reason:
+            detail.append(f"auto=pro reason={reason}")
+            bridge = auto_bridge()
+        else:
+            detail.append("auto=skip")
     if bridge is not None:
-        better, reason = _splice(body, bridge, patch, profile)
+        better, reason = _splice(body, bridge, fallback, profile)
         detail.append(reason)
         if better is not None:
             method, patch = "bridge", better
     if profile is not None:
         detail.insert(0, f"period={profile.period} confidence={profile.confidence:.2f}")
-        if method == "circular":
-            window = _window(body, patch)
-            edges = _edges(window)
-            if not profile.accepts(rhythm.vectors(edges)):
-                repair, info = _recover(body, window, edges, profile, source)
-                detail.append(f"original({_ratios(profile, edges)}) {info}")
-                if repair is not None:
-                    method, patch = "cycle", repair
+        if method == "circular" and auto_bridge is None:
+            repair, cycle_info = _try_cycle(body, profile, source)
+            if repair is not None:
+                method, patch = "cycle", repair
+        if cycle_info and method != "bridge":
+            detail.append(cycle_info)
     else:
         detail.append("period=none")
     result = images.clone()

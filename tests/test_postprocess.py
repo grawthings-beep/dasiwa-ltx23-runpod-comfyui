@@ -85,14 +85,17 @@ class PostprocessTests(unittest.TestCase):
         for build in (lambda: workflows.build(False), lambda: workflows.build(True), workflows.build_mosaic):
             _, api = build()
             if api["17"]["inputs"]["loop"]:
+                self.assertEqual(api["17"]["class_type"], "DaSiWaRIFEPlan")
                 self.assertEqual(api["17"]["inputs"]["images"], ["22", 0])
                 self.assertEqual(api["22"]["inputs"]["images"], ["13", 0])
             else:
+                self.assertEqual(api["17"]["class_type"], "DaSiWaRIFE2x")
                 self.assertEqual(api["17"]["inputs"]["images"], ["13", 0])
             if "18" in api:
+                self.assertEqual(api["18"]["class_type"], "DaSiWaLoopUpscale2x" if "16" in api else "DaSiWaUpscale2x")
                 self.assertEqual(api["18"]["inputs"]["images"], ["17", 0])
             else:
-                self.assertEqual(api["14"]["class_type"], "DaSiWaStreamMP4")
+                self.assertEqual(api["14"]["class_type"], "DaSiWaLoopStreamMP4")
                 self.assertTrue(api["14"]["inputs"]["upscale_2x"])
                 self.assertEqual(api["14"]["inputs"]["images"], ["17", 0])
             self.assertEqual(api["14"]["inputs"]["fps"], ["17", 1])

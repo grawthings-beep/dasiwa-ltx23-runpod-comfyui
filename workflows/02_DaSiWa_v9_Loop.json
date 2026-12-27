@@ -706,7 +706,7 @@
     {
       "id": 22,
       "type": "DaSiWaLoopBridge",
-      "title": "Loop Bridge · FAST / SMOOTH / PRO",
+      "title": "Loop Bridge · AUTO / FAST / SMOOTH / PRO",
       "pos": [
         1560,
         1700
@@ -768,14 +768,14 @@
         "Node name for S&R": "DaSiWaLoopBridge"
       },
       "widgets_values": [
-        "PRO",
+        "AUTO",
         42
       ]
     },
     {
       "id": 17,
-      "type": "DaSiWaRIFE2x",
-      "title": "07 · RIFE 4.9 · 16 -> 32 FPS · loop trim",
+      "type": "DaSiWaRIFEPlan",
+      "title": "07 · RIFE 4.9 plan · 16 -> 32 FPS",
       "pos": [
         2060,
         1700
@@ -796,8 +796,8 @@
       ],
       "outputs": [
         {
-          "name": "IMAGE",
-          "type": "IMAGE",
+          "name": "frames",
+          "type": "DASIWAFRAMES",
           "links": [
             32
           ]
@@ -811,7 +811,7 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "DaSiWaRIFE2x"
+        "Node name for S&R": "DaSiWaRIFEPlan"
       },
       "widgets_values": [
         true,
@@ -821,7 +821,7 @@
     },
     {
       "id": 14,
-      "type": "DaSiWaStreamMP4",
+      "type": "DaSiWaLoopStreamMP4",
       "title": "08 · SPAN 2x + MP4 · 160 frames / 5s",
       "pos": [
         2560,
@@ -837,7 +837,7 @@
       "inputs": [
         {
           "name": "images",
-          "type": "IMAGE",
+          "type": "DASIWAFRAMES",
           "link": 32
         },
         {
@@ -851,7 +851,7 @@
       ],
       "outputs": [],
       "properties": {
-        "Node name for S&R": "DaSiWaStreamMP4"
+        "Node name for S&R": "DaSiWaLoopStreamMP4"
       },
       "widgets_values": [
         32.0,
@@ -877,7 +877,7 @@
       "mode": 0,
       "properties": {},
       "widgets_values": [
-        "Start: upload an image, describe motion, then Run.\nGenerate: 720 x 960 / 81 frames / 16 FPS / 4 TOTAL steps (2 high + 2 low).\nFinish: RIFE 4.9 x2 -> SPAN x2 -> 1440 x 1920 / 32 FPS MP4.\nUse the RIFE and SPAN switches. RIFE OFF automatically saves at 16 FPS.\nDo NOT bypass the RIFE node or disconnect its FPS output; use enabled=false instead.\nNative checkpoint precision; do not force fp8_fast or add Lightning/LightX2V.\nThe same seed is kept for comparisons; change HIGH noise_seed for variation.\nCFG=1 does not evaluate a negative prompt. No audio. Postprocessing adds time/RAM.\nLoop: the image CONDITIONS both ends; no source image is pasted into the result.\nRIFE handles the final interval, then drops ONLY the endpoint: 160 frames / 32 FPS = 5s.\nKeep trim_last_frame OFF in BOTH the mosaic and MP4 saver.\nA seamless motion/velocity match is NOT guaranteed. Use cyclic motion and a fixed camera.\n\nLoop Bridge: keep RIFE loop ON even if interpolation is disabled.\nFAST = original FLF. SMOOTH = flow search + circular RIFE, no extra sampling.\nPRO = extra 33-frame WAN pass (9 + 16 + 8), then choose the smoother join.\nUse 4k+1 frames (PRO minimum 37, SMOOTH minimum 17), batch 1.\nChange bridge_seed to retry only the join if the base clip is cached.\n\nOPTIONAL LoRA: choose a file, then enable that slot. HIGH/LOW lists are stage-filtered.\nAll 3 slots per stage start OFF / None; OFF does not load or patch any LoRA.\n1.0 is a neutral control default, NOT an author-recommended optimum.\nDo not reuse old strengths blindly. WAN 2.1 Low files are experimental transfers.\nNo LightX2V/Lightning: this checkpoint is already distilled.\nDownload profile: LORA_PROFILE=ondemand (default: fetch on first use), all (39 files), core (5), none (0).\nOther profiles and offline mode show installed catalogue files only."
+        "Start: upload an image, describe motion, then Run.\nGenerate: 720 x 960 / 81 frames / 16 FPS / 4 TOTAL steps (2 high + 2 low).\nFinish: RIFE 4.9 x2 -> SPAN x2 -> 1440 x 1920 / 32 FPS MP4.\nUse the RIFE and SPAN switches. RIFE OFF automatically saves at 16 FPS.\nDo NOT bypass the RIFE node or disconnect its FPS output; use enabled=false instead.\nNative checkpoint precision; do not force fp8_fast or add Lightning/LightX2V.\nThe same seed is kept for comparisons; change HIGH noise_seed for variation.\nCFG=1 does not evaluate a negative prompt. No audio. Postprocessing adds time/RAM.\nLoop: the image CONDITIONS both ends; no source image is pasted into the result.\nRIFE handles the final interval, then drops ONLY the endpoint: 160 frames / 32 FPS = 5s.\nKeep trim_last_frame OFF in BOTH the mosaic and MP4 saver.\nA seamless motion/velocity match is NOT guaranteed. Use cyclic motion and a fixed camera.\n\nLoop Bridge: keep RIFE loop ON even if interpolation is disabled.\nAUTO (default) = use SMOOTH if motion and seam checks pass; otherwise try PRO.\nFAST = original FLF. SMOOTH = flow search + circular RIFE, no extra sampling.\nPRO = extra 33-frame WAN pass (9 + 16 + 8), then choose the smoother join.\nUse 4k+1 frames (AUTO/PRO minimum 37, SMOOTH minimum 17), batch 1.\nChange bridge_seed in PRO to retry only the join if the base clip is cached.\nRIFE runs inside the next SPAN or MP4 node. Use the switches; do not bypass either node.\n\nOPTIONAL LoRA: choose a file, then enable that slot. HIGH/LOW lists are stage-filtered.\nAll 3 slots per stage start OFF / None; OFF does not load or patch any LoRA.\n1.0 is a neutral control default, NOT an author-recommended optimum.\nDo not reuse old strengths blindly. WAN 2.1 Low files are experimental transfers.\nNo LightX2V/Lightning: this checkpoint is already distilled.\nDownload profile: LORA_PROFILE=ondemand (default: fetch on first use), all (39 files), core (5), none (0).\nOther profiles and offline mode show installed catalogue files only."
       ],
       "title": "READ ME · Quality / speed / loop boundaries"
     }
@@ -1137,7 +1137,7 @@
       0,
       14,
       0,
-      "IMAGE"
+      "DASIWAFRAMES"
     ]
   ],
   "groups": [],

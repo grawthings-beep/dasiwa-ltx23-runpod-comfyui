@@ -44,16 +44,18 @@ def verify_bridge(pack, pos, neg):
     vae = types.SimpleNamespace(latent_channels=16, spacial_compression_encode=lambda: 8,
                                 encode=encode, decode=decode)
     with mock.patch.object(nodes, "common_ksampler", side_effect=sample) as sampler:
-        for mode in ("FAST", "SMOOTH", "PRO"):
+        for mode in ("FAST", "SMOOTH", "PRO", "AUTO"):
+            sampler.reset_mock()
             out = pack.DaSiWaLoopBridge.execute(clip, {"samples": groups}, "high", "low", vae,
                                                  pos, neg, mode, 42).result[0]
             assert out.shape == clip.shape
-            assert sampler.call_count == (2 if mode == "PRO" else 0)
+            # A brightness ramp has no repeatable period: AUTO must run PRO.
+            assert sampler.call_count == (2 if mode in ("PRO", "AUTO") else 0)
             if mode == "FAST":
                 assert out is clip
             else:
                 assert torch.equal(out[-1], out[0])
-    print("BRIDGE SMOKE OK: real FLF 9+16+8, handoff and masks; simulated HIGH/LOW, three modes", flush=True)
+    print("BRIDGE SMOKE OK: real FLF 9+16+8, handoff and masks; simulated HIGH/LOW, four modes", flush=True)
 
 
 def main():

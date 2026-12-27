@@ -159,6 +159,9 @@ def main():
                 ("loop-post", True, True, True, 6, 32, 128),
                 ("stream-post", True, True, True, 6, 32, 128),
                 ("stream-native", False, False, True, 3, 16, 64),
+                ("stream-rife-only", True, False, True, 6, 32, 64),
+                ("stream-span-only", False, True, True, 3, 16, 128),
+                ("legacy-loop", True, True, True, 6, 32, 128),
                 ("loop-disabled", False, False, True, 3, 16, 64),
                 ("i2v-post", True, True, False, 7, 32, 128),
             ):
@@ -169,9 +172,12 @@ def main():
                     "3": {"class_type": "DaSiWaAutoMosaic", "inputs": {"images": ["5", 0], "coverage_preset": "JUST", "confidence": .95, "iou_threshold": .5, "block_size": 20, "max_gap_frames": 3, "target_classes": "pussy,penis,testicles", "device": "cpu", "trim_last_frame": False}},
                     "2": {"class_type": "DaSiWaSaveMP4", "inputs": {"images": ["3", 0], "fps": ["4", 1], "filename_prefix": "smoke/" + name, "crf": 18, "trim_last_frame": False}},
                 }
+                if loop and name != "legacy-loop":
+                    prompt["4"]["class_type"] = "DaSiWaRIFEPlan"
+                    prompt["5"]["class_type"] = "DaSiWaLoopUpscale2x"
                 if name.startswith("stream-"):
                     del prompt["5"], prompt["3"]
-                    prompt["2"]["class_type"] = "DaSiWaStreamMP4"
+                    prompt["2"]["class_type"] = "DaSiWaLoopStreamMP4"
                     prompt["2"]["inputs"].update(images=["4", 0], upscale_2x=scale)
                 result = api("/prompt", {"prompt": prompt, "client_id": "build-smoke"})
                 prompt_id = result["prompt_id"]

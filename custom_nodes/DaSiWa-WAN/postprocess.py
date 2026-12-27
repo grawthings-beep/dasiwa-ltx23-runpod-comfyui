@@ -1,4 +1,5 @@
-"""Bounded GPU work: one RIFE pair / one upscale frame, no runtime downloads."""
+"""Bounded video postprocessing: one RIFE pair and up to four SPAN frames."""
+from contextlib import closing
 import hashlib
 import math
 from pathlib import Path
@@ -43,82 +44,123 @@ def reserve_workspace(mm, device, size):
         mm.free_memory(target, device)
 
 
-def _middle(model, a, b):
+class RifePlan:
+    """Cache only the original clip/settings, not a CUDA tensor or live iterator."""
+
+    def __init__(self, images, enabled, source_fps, loop):
+        _check_images(images)
+        self.images = images
+        self.source_fps = source_fps
+        self.enabled = enabled
+        self.loop = loop
+        self.count, self.fps = output_spec(len(images), source_fps, enabled, loop)
+        self.shape = (self.count, *images.shape[1:])
+        self.ndim = 4
+        self.dtype = images.dtype
+
+    def __len__(self):
+        return self.count
+
+
+def _rife_bytes(images):
+    h, w = images.shape[1:3]
+    pixels = math.ceil(h / 64) * math.ceil(w / 64) * 64 * 64
+    return max(2 * 1024**3, pixels * 2048)
+
+
+def _middle(model, a, b, cache):
     import torch
     result = model(a, b, timestep=0.5, scale_list=[8, 4, 2, 1],
-                   training=False, fastmode=True, ensemble=False)
+                   training=False, fastmode=True, ensemble=False, feature_cache=cache)
     if not torch.isfinite(result).all():
         raise RuntimeError("RIFE produced non-finite pixels; refusing to save")
-    return result[0].movedim(0, -1).clamp(0, 1).to(device="cpu", dtype=torch.float32)
+    return result[0].movedim(0, -1).clamp(0, 1).float()
+
+
+def _frames(plan, *, fused=False):
+    """Yield in display order. OOM retries never include the consumer or completed pairs."""
+    import torch
+    from comfy import model_management as mm
+    images = plan.images
+    if not plan.enabled:
+        yield from images[:len(plan)]
+        return
+    from . import rife_arch
+    device = mm.get_torch_device()
+    if device.type == "cuda" and not fused:
+        reserve_workspace(mm, device, _rife_bytes(images))
+    dtype = torch.float16 if device.type == "cuda" else torch.float32
+    path = verified_path("rife", RIFE_NAME)
+    model = rife_arch.IFNet(arch_ver="4.7")
+    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
+    model.eval()
+    cache = {}
+    i = 0
+    retried = False
+    started = time.monotonic()
+    elapsed = 0.
+    a = b = raw = next_raw = middle = None
+    try:
+        while i < len(images) - 1:
+            mm.throw_exception_if_processing_interrupted()
+            try:
+                if a is None:
+                    model.to(device=device, dtype=dtype)
+                    raw = images[i].detach().to(device=device)
+                    a = raw.movedim(-1, 0).unsqueeze(0).to(dtype=dtype)
+                next_raw = images[i+1].detach().to(device=device)
+                b = next_raw.movedim(-1, 0).unsqueeze(0).to(dtype=dtype)
+                middle = _middle(model, a, b, cache)
+            except Exception as exc:
+                if device.type != "cuda":
+                    raise
+                mm.raise_non_oom(exc)
+            else:
+                # Keep originals in their source precision; only RIFE itself uses fp16.
+                elapsed += time.monotonic() - started
+                yield raw if fused else images[i]
+                yield middle
+                raw, a, middle = next_raw, b, None
+                i += 1
+                started = time.monotonic()
+                continue
+            a = b = raw = next_raw = middle = None
+            cache.clear()
+            rife_arch.backwarp_tenGrid.clear()
+            if not retried:
+                retried = True
+                # Never drop all WAN weights or evict the active SPAN patcher.
+                if not fused:
+                    mm.free_memory(mm.get_free_memory(device) + _rife_bytes(images), device)
+                mm.soft_empty_cache()
+                print(f"[dasiwa-post] RIFE CUDA OOM at pair {i}: retry on GPU", flush=True)
+            else:
+                device, dtype = torch.device("cpu"), torch.float32
+                model.to(device=device, dtype=dtype)
+                mm.soft_empty_cache()
+                print(f"[dasiwa-post] RIFE CUDA OOM at pair {i}: CPU retry (slower)", flush=True)
+        if not plan.loop:
+            yield images[-1]
+    finally:
+        cache.clear()
+        rife_arch.backwarp_tenGrid.clear()
+    print(f"[dasiwa-post] RIFE {len(images)}->{plan.count} frames {plan.fps:g}fps "
+          f"device={device} fused={fused} seconds={elapsed:.3f}", flush=True)
 
 
 def interpolate(images, enabled=True, source_fps=16.0, loop=True):
     import torch
-    from comfy import model_management as mm
     from comfy.utils import ProgressBar
-    _check_images(images)
-    count, fps = output_spec(len(images), source_fps, enabled, loop)
+    plan = RifePlan(images, enabled, source_fps, loop)
     if not enabled:
-        return images[:-1] if loop else images, fps
-    from . import rife_arch
-    path = verified_path("rife", RIFE_NAME)
-    started = time.monotonic()
-    device = mm.get_torch_device()
-    if device.type == "cuda":
-        h, w = images.shape[1:3]
-        pixels = math.ceil(h / 64) * math.ceil(w / 64) * 64 * 64
-        reserve_workspace(mm, device, max(2 * 1024**3, pixels * 2048))
-    dtype = torch.float16 if device.type == "cuda" else torch.float32
-    output = torch.empty((count, *images.shape[1:]), device="cpu", dtype=torch.float32)
-    model = rife_arch.IFNet(arch_ver="4.7")  # 4.9 weights use the 4.7 architecture.
-    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
-    model.eval()
-    progress = ProgressBar(len(images) - 1)
-    i = 0
-    retried_cuda = False
-    a = b = None
-    inputs = images.detach().movedim(-1, 1)
-    try:
-        with torch.inference_mode():
-            while i < len(images) - 1:
-                try:
-                    model.to(device=device, dtype=dtype)
-                    a = inputs[i:i+1].to(device=device, dtype=dtype)
-                    while i < len(images) - 1:
-                        mm.throw_exception_if_processing_interrupted()
-                        b = inputs[i+1:i+2].to(device=device, dtype=dtype)
-                        output[2 * i].copy_(images[i])
-                        output[2 * i + 1].copy_(_middle(model, a, b))
-                        # The right frame is also the next pair's left frame.
-                        a = b
-                        i += 1
-                        progress.update(1)
-                    break
-                except Exception as exc:
-                    if device.type != "cuda":
-                        raise
-                    mm.raise_non_oom(exc)
-                # Drop the traceback and retry only the unfinished pair.
-                a = b = None
-                rife_arch.backwarp_tenGrid.clear()
-                if not retried_cuda:
-                    retried_cuda = True
-                    mm.unload_all_models()
-                    mm.soft_empty_cache()
-                    print(f"[dasiwa-post] RIFE CUDA OOM at pair {i}: offload and retry on GPU", flush=True)
-                else:
-                    device, dtype = torch.device("cpu"), torch.float32
-                    model.to(device=device, dtype=dtype)
-                    mm.soft_empty_cache()
-                    print(f"[dasiwa-post] RIFE CUDA OOM at pair {i}: CPU retry (slower)", flush=True)
-            if not loop:
-                output[-1].copy_(images[-1])
-    finally:
-        rife_arch.backwarp_tenGrid.clear()
-        del model, a, b
-    print(f"[dasiwa-post] RIFE {len(images)}->{count} frames {fps:g}fps "
-          f"device={device} seconds={time.monotonic() - started:.3f}", flush=True)
-    return output, fps
+        return images[:plan.count], plan.fps
+    output = torch.empty(plan.shape, device="cpu", dtype=torch.float32)
+    progress = ProgressBar(plan.count)
+    with torch.inference_mode(), closing(_frames(plan)) as frames:
+        for i, frame in enumerate(frames):
+            output[i].copy_(frame)
+            progress.update(1)
+    return output, plan.fps
 
 
 class _SpanTiles:
@@ -158,7 +200,7 @@ class _SpanTiles:
         if not self.tiles:
             result = model(image.float())
         else:
-            result = torch.zeros((1, 3, *self.divisor.shape[-2:]), device=self.device, dtype=torch.float32)
+            result = torch.zeros((len(image), 3, *self.divisor.shape[-2:]), device=self.device, dtype=torch.float32)
             for (sy, sx), (dy, dx), mask in self.tiles:
                 tile = model(image[:, :, sy, sx].float())
                 result[:, :, dy, dx].add_(tile * mask)
@@ -166,11 +208,36 @@ class _SpanTiles:
         return result.movedim(1, -1).clamp_(0, 1).contiguous()
 
 
-def _checked_frame(frame, h, w):
+def _checked_batch(batch, n, h, w):
     import torch
-    if tuple(frame.shape) != (1, h * 2, w * 2, 3) or not torch.isfinite(frame).all():
+    if tuple(batch.shape) != (n, h * 2, w * 2, 3) or not torch.isfinite(batch).all():
         raise RuntimeError("Invalid SPAN output; refusing to save")
-    return frame[0].detach()
+    return batch.detach()
+
+
+def _batch_limit(mm, device, required):
+    # Do not unload WAN just to increase throughput. Use existing spare VRAM.
+    if device.type != "cuda":
+        return 1
+    spare = mm.get_free_memory(device) - mm.extra_reserved_memory()
+    return 4 if spare >= 4 * required else 2 if spare >= 2 * required else 1
+
+
+def _input_frames(images, fused):
+    if isinstance(images, RifePlan):
+        yield from _frames(images, fused=fused)
+    else:
+        yield from images
+
+
+def _span_batch(plan, model, frames, h, w):
+    import torch
+    # Keep temporaries out of the caller's traceback after a failed batch.
+    if len(frames) == 1:
+        batch = frames[0].unsqueeze(0)
+    else:
+        batch = torch.stack([frame.to(plan.device) for frame in frames])
+    return _checked_batch(plan.frame(model, batch), len(frames), h, w)
 
 
 def upscale(images, enabled=True, *, emit=None):
@@ -179,60 +246,96 @@ def upscale(images, enabled=True, *, emit=None):
     from comfy.utils import ProgressBar
     from comfy_extras.nodes_upscale_model import UpscaleModelLoader, ImageUpscaleWithModel
     _check_images(images)
-    if not enabled:
-        if emit is not None:
-            for frame in images:
-                mm.throw_exception_if_processing_interrupted()
-                emit(frame)
-            return
+    deferred = isinstance(images, RifePlan)
+    if not enabled and not deferred and emit is None:
         return images
-    verified_path("upscale_models", UPSCALE_NAME)
     started = time.monotonic()
-    model = UpscaleModelLoader.execute(UPSCALE_NAME).result[0]
-    if model.scale != 2:
-        raise RuntimeError("Expected the pinned 2x SPAN model")
     n, h, w, c = images.shape
-    output = None if emit is not None else torch.empty((n, h * 2, w * 2, c), device="cpu", dtype=torch.float32)
+    scale = 2 if enabled else 1
+    output = None if emit is not None else torch.empty((n, h * scale, w * scale, c), device="cpu", dtype=torch.float32)
     progress = ProgressBar(n)
-    device = model.patcher.load_device
-    fast = images.dtype == torch.float32 and mm.intermediate_dtype() == torch.float32
-    plan = None
+    device = mm.get_torch_device()
+    model = plan = None
+    fast = fused = False
     fast_frames = 0
+    limit = 1
+    if enabled:
+        verified_path("upscale_models", UPSCALE_NAME)
+        model = UpscaleModelLoader.execute(UPSCALE_NAME).result[0]
+        if model.scale != 2:
+            raise RuntimeError("Expected the pinned 2x SPAN model")
+        device = model.patcher.load_device
+        fast = images.dtype == torch.float32 and mm.intermediate_dtype() == torch.float32
+        fused = deferred and images.enabled and fast and device == mm.get_torch_device()
     try:
-        with torch.inference_mode():
-            for i in range(n):
+        if fast:
+            # One workspace at a time. Leave room for live RIFE features between calls.
+            required = 512 * 512 * 3 * 4 * 2 * 384 + h * w * 192
+            if fused:
+                required = max(required, _rife_bytes(images)) + 256 * 1024**2
+            try:
+                mm.load_models_gpu([model.patcher], memory_required=required, force_full_load=True)
+                plan = _SpanTiles(h, w, device)
+                limit = _batch_limit(mm, device, required)
+            except Exception as exc:
+                if device.type != "cuda":
+                    raise
+                mm.raise_non_oom(exc)
+                fast = fused = False
+                plan = None
+                print("[dasiwa-post] SPAN setup OOM: retry with Comfy tiling", flush=True)
+
+        with torch.inference_mode(), closing(_input_frames(images, fused)) as frames:
+            i = 0
+            pending = []
+            while i < n:
                 mm.throw_exception_if_processing_interrupted()
-                if fast:
+                size = min(limit, n - i)
+                while len(pending) < size:
+                    pending.append(next(frames))
+                if not enabled:
+                    batch = pending[0].unsqueeze(0)
+                elif fast:
                     try:
-                        if plan is None:
-                            # Same Comfy memory estimate, plus space for on-device blending.
-                            required = 512 * 512 * 3 * 4 * 2 * 384 + h * w * 192
-                            mm.load_models_gpu([model.patcher], memory_required=required, force_full_load=True)
-                            plan = _SpanTiles(h, w, device)
-                        frame = _checked_frame(plan.frame(model, images[i:i+1]), h, w)
-                        fast_frames += 1
+                        batch = _span_batch(plan, model, pending[:size], h, w)
                     except Exception as exc:
                         if device.type != "cuda":
                             raise
                         mm.raise_non_oom(exc)
-                        fast = False
-                        plan = None
-                        print(f"[dasiwa-post] SPAN CUDA OOM at frame {i}: retry with Comfy tiling", flush=True)
-                if not fast:
-                    # Native 512 -> 256 -> 128 tile retry, without changing any earlier frames.
-                    frame = _checked_frame(ImageUpscaleWithModel.execute(model, images[i:i+1]).result[0], h, w)
-                if emit is None:
-                    output[i].copy_(frame)
+                        if size > 1:
+                            limit = 2 if size >= 4 else 1
+                        else:
+                            fast = False
+                            plan = None
+                            limit = 1
+                        print(f"[dasiwa-post] SPAN CUDA OOM at frame {i}: "
+                              f"retry batch={limit} native={not fast}", flush=True)
+                        continue
+                    fast_frames += size
                 else:
-                    # Never retry an encoder error as a tile OOM; each frame is sent once.
-                    emit(frame)
-                del frame
-                progress.update(1)
+                    # Comfy retries 512 -> 256 -> 128. It can unload the SPAN
+                    # patcher, so stay on this path for the rest of the video.
+                    native = ImageUpscaleWithModel.execute(model, pending[0].unsqueeze(0).cpu())
+                    batch = _checked_batch(native.result[0], 1, h, w)
+                    del native
+                # Only publish a fully successful batch. Encoder errors must
+                # propagate, never rewind or duplicate an already emitted frame.
+                if emit is None:
+                    output[i:i+size].copy_(batch)
+                else:
+                    for j in range(size):
+                        emit(batch[j])
+                del batch, pending[:size]
+                i += size
+                progress.update(size)
+            if next(frames, None) is not None:
+                raise RuntimeError("Unexpected extra postprocess frame")
     finally:
         del plan
-        mm.unload_model_and_clones(model.patcher)
-        del model
+        if model is not None:
+            mm.unload_model_and_clones(model.patcher)
     operation = "SPAN+stream" if emit is not None else "SPAN"
-    print(f"[dasiwa-post] {operation} {n} frames {w}x{h}->{w*2}x{h*2} "
-          f"device={device} fast_frames={fast_frames} seconds={time.monotonic() - started:.3f}", flush=True)
+    print(f"[dasiwa-post] {operation} {n} frames {w}x{h}->{w*scale}x{h*scale} "
+          f"device={device} fast_frames={fast_frames} batch={limit} includes_rife={deferred and images.enabled} "
+          f"seconds={time.monotonic() - started:.3f}", flush=True)
     return output

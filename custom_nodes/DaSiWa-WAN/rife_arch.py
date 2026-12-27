@@ -1,6 +1,6 @@
 # Vendored from Fannovel16/ComfyUI-Frame-Interpolation @ 26545cc2dd95bc3d27f056016300673bdeee78f5.
-# MIT; see RIFE-LICENSE.txt. Local change: warp grids follow the tensor device,
-# including CPU retries, instead of selecting CUDA at module import.
+# MIT; see RIFE-LICENSE.txt. Local changes: device-aware warp grids and
+# optional adjacent-frame feature reuse for 4.7 inference.
 """
 26-Dez-21
 https://github.com/hzwer/Practical-RIFE
@@ -474,7 +474,22 @@ class IFNet(nn.Module):
         fastmode=True,
         ensemble=False,
         return_flow=False,
+        feature_cache=None,
     ):
+        # A stream passes the previous right tensor unchanged as its next
+        # left. Match by object identity before clamp/pad, never a GPU address
+        # that could have been recycled. Only publish after a successful pair.
+        f0 = None
+        if feature_cache is not None:
+            last = feature_cache.pop("right", None)
+            if self.arch_ver != "4.7" or training or self.training or torch.is_grad_enabled():
+                feature_cache = None
+            else:
+                if last is not None and last[0] is self and last[1] is img0:
+                    f0 = last[2]
+                right = img1
+            del last
+
         img0 = torch.clamp(img0, 0, 1)
         img1 = torch.clamp(img1, 0, 1)
 
@@ -501,7 +516,8 @@ class IFNet(nn.Module):
 
         # add 4.26 support
         if self.arch_ver in ["4.7", "4.10", "4.17", "4.26"]:
-            f0 = self.encode(img0[:, :3])
+            if f0 is None:
+                f0 = self.encode(img0[:, :3])
             f1 = self.encode(img1[:, :3])
 
         warped_img0 = img0
@@ -731,4 +747,6 @@ class IFNet(nn.Module):
             res = tmp[:, :3] * 2 - 1
             merged_final = torch.clamp(merged_final + res, 0, 1)
 
+        if feature_cache is not None:
+            feature_cache["right"] = self, right, f1
         return merged_final[:, :, :h, :w]

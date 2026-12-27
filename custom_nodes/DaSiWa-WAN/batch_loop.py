@@ -152,7 +152,7 @@ def loop_graph():
     template = TEMPLATE if TEMPLATE.is_file() else REPO / "api/02_DaSiWa_v9_Loop.json"
     graph = json.loads(template.read_text(encoding="utf-8"))
     expected = {"1": "LoadImage", "7": "CLIPTextEncode", "10": "DaSiWaLoopEncode",
-                "11": "KSamplerAdvanced", "14": "DaSiWaStreamMP4", "17": "DaSiWaRIFE2x",
+                "11": "KSamplerAdvanced", "14": "DaSiWaLoopStreamMP4", "17": "DaSiWaRIFEPlan",
                 "19": "DaSiWaLoraHigh", "20": "DaSiWaLoraLow", "22": "DaSiWaLoopBridge"}
     if (any(graph.get(i, {}).get("class_type") != cls for i, cls in expected.items())
         or any("mosaic" in n["class_type"].lower() for n in graph.values())
